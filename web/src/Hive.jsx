@@ -2,8 +2,10 @@ import { useEffect, useRef } from 'react'
 import { Application, Container, Graphics, Text } from 'pixi.js'
 
 // THE HIVE visualization. Agents = stations around the rim; the Warden = the hex comb at center.
-// Every governed decision sends a "bee" from its agent through the comb; the comb flashes the
-// decision color (green allow / amber escalate / red deny). The rogue surges the whole comb red.
+// Every REAL Warden decision (received over SSE) sends a "bee" from its agent toward the comb.
+// The bee travels NEUTRAL (undecided) inbound; the comb reveals the real verdict color as it
+// passes through (green allow / amber escalate / red deny); allow/escalate return colored, while
+// deny is blocked at the comb and dissipates there. The rogue surges the whole comb red.
 
 const COLORS = {
   bg: 0x0a0d13,
@@ -12,6 +14,7 @@ const COLORS = {
   allow: 0x36d399,
   escalate: 0xf6b73c,
   deny: 0xff4d4d,
+  neutral: 0xe6edf5, // inbound, pre-decision (undecided action en route to the Warden)
   station: 0x2b3a4a,
   stationEdge: 0x3f5468,
   text: 0xcdd6e0,
@@ -156,28 +159,32 @@ export default function Hive({ onReady }) {
           b.t += dt / b.dur
           let x, y
           if (b.t < 0.5) {
-            // station -> comb
+            // station -> comb (inbound: action is still UNDECIDED → neutral color)
             const u = b.t / 0.5
             x = lerp(b.from.x, st.comb.x, u)
             y = lerp(b.from.y, st.comb.y, u)
           } else {
-            // comb -> back (deny snaps back faster/jittery)
+            // comb -> back (outbound: now carries the Warden's real verdict color)
             const u = (b.t - 0.5) / 0.5
             x = lerp(st.comb.x, b.from.x, u)
             y = lerp(st.comb.y, b.from.y, u)
-            if (b.color === COLORS.deny) x += Math.sin(u * 40) * 4
           }
+          // Reveal the REAL decision exactly at the comb (the Warden's boundary).
           if (!b.flashed && b.t >= 0.5) {
             b.flashed = true
             st.combPulse = 1
-            st.combColor = b.color
-            st.flashes.push({ x: st.comb.x, y: st.comb.y, color: b.color, t: 0, big: b.rogue })
+            st.combColor = b.decisionColor
+            st.flashes.push({ x: st.comb.x, y: st.comb.y, color: b.decisionColor, t: 0, big: b.rogue || b.decision === 'deny' })
+            // DENY is blocked at the boundary: stops dead at the comb and dissipates — never returns.
+            if (b.decision === 'deny') b.dead = true
           }
+          if (b.dead) continue
+          const col = b.t < 0.5 ? COLORS.neutral : b.decisionColor
           // trail
-          g.circle(x, y, b.rogue ? 6 : 4).fill({ color: b.color, alpha: 0.95 })
-          g.circle(x, y, b.rogue ? 12 : 8).fill({ color: b.color, alpha: 0.18 })
+          g.circle(x, y, b.rogue ? 6 : 4).fill({ color: col, alpha: 0.95 })
+          g.circle(x, y, b.rogue ? 12 : 8).fill({ color: col, alpha: 0.18 })
         }
-        st.bees = st.bees.filter((b) => b.t < 1)
+        st.bees = st.bees.filter((b) => b.t < 1 && !b.dead)
         dyn.addChild(g)
 
         // flash rings at the comb
@@ -199,12 +206,13 @@ export default function Hive({ onReady }) {
       st._cleanup = () => window.removeEventListener('resize', onResize)
 
       const apiObj = {
+        // evt is a REAL Warden decision from the backend over SSE; we only choose how to draw it.
         decision(evt) {
-          const color = COLORS[evt.decision] || COLORS.allow
+          const decisionColor = COLORS[evt.decision] || COLORS.allow
           const rogue = evt.rogue || String(evt.agentId || '').startsWith('rogue')
           const station = st.stations.get(rogue ? 'rogue' : evt.agentId) || st.stations.get('rogue')
           if (!station) return
-          st.bees.push({ from: station, t: 0, dur: 1.1, color, rogue, flashed: false })
+          st.bees.push({ from: station, t: 0, dur: 1.1, decision: evt.decision, decisionColor, rogue, flashed: false, dead: false })
         },
         rogueSurge() {
           st.surge = 1

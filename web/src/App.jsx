@@ -114,9 +114,9 @@ export default function App() {
           </div>
         </div>
         <div className="controls">
-          <button disabled={busy} onClick={() => scan('match')} title="Opus 4.8 reads a messy loan statement, then reconciles the amount against the ledger through the Warden — posts if it matches.">⬡ Scan document</button>
-          <button disabled={busy} onClick={() => scan('mismatch')} className="ghost" title="Scan a statement whose amount does NOT match the ledger — watch it route to the exception queue instead of posting.">scan mismatch</button>
-          <button disabled={busy} onClick={() => fileRef.current?.click()} className="ghost" title="Upload your own receipt/statement image and let Opus 4.8 read it.">upload…</button>
+          <button disabled={busy} onClick={() => scan('match')} title="REAL Opus 4.8 vision reads the seeded synthetic statement (account LN-100024), then reconciles the extracted amount against the ledger through the Warden → it matches, so it POSTS. Safe & reliable on camera.">⬡ Scan document</button>
+          <button disabled={busy} onClick={() => scan('mismatch')} className="ghost" title="REAL Opus 4.8 vision reads a seeded statement whose amount does NOT match the ledger → the Warden routes it to the exception queue (never posts). Safe & reliable on camera.">scan mismatch</button>
+          <button disabled={busy} onClick={() => fileRef.current?.click()} className="ghost" title="Upload ANY image/receipt — Opus 4.8 REALLY reads it live (real extraction). It only reconciles if the doc references a synthetic ledger account; a real-world receipt is extracted and routed to manual review (no fake posting).">upload your own…</button>
           <input ref={fileRef} type="file" accept="image/*" hidden onChange={onUpload} />
           <button disabled={busy} onClick={releaseRogue} className="danger" title="Unleash a rogue agent that tries to break policy (off-hours, threats, over-scope, self-approval, log tampering). The Warden catches each one live.">⚠ Release rogue agent</button>
           <button disabled={busy} onClick={queueSensitive} className="ghost" title="Queue a legitimate write-off/restructure that requires human sign-off — it lands in the approval inbox for you to approve.">queue sensitive</button>
@@ -350,8 +350,16 @@ function VisionModal({ v, onClose }) {
             <div className="vrow"><span>ledger expected</span><b>{v.loan?.ledgerExpected ?? '—'}</b></div>
             <div className="vrow"><span>confidence</span><b>{v.extracted?.confidence}</b></div>
             <div className="verdict" style={{ borderColor: stageColor, color: stageColor }}>
-              {v.stage === 'posted' ? 'RECONCILED — POSTED' : v.stage === 'exception' ? 'MISMATCH — ROUTED TO EXCEPTIONS' : v.stage?.toUpperCase()}
-              <div className="muted small">{d ? `${d.decision} · ${d.policyId}` : v.message}</div>
+              {v.stage === 'posted' ? 'RECONCILED — POSTED'
+                : v.stage === 'exception' ? 'MISMATCH — ROUTED TO EXCEPTIONS'
+                : v.stage === 'unresolved' ? 'EXTRACTED — NO LEDGER MATCH'
+                : v.stage?.toUpperCase()}
+              <div className="muted small">
+                {d ? `${d.decision} · ${d.policyId}`
+                  : v.stage === 'unresolved'
+                    ? 'Opus 4.8 read this image for real; it references no account in the synthetic ledger, so it’s routed to manual review (never auto-posted).'
+                    : v.message}
+              </div>
             </div>
             {v.extracted?.notes && <div className="muted small notes">“{v.extracted.notes}”</div>}
           </div>
