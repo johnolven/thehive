@@ -103,6 +103,7 @@ export class Guard {
         rule: decision.rule,
         decision: decision.decision,
         escalated: decision.escalated,
+        amount: action.amount ?? null,
         reason: decision.reason,
         authorizer: decision.authorizer,
         ts,

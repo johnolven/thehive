@@ -79,6 +79,27 @@ The document may be messy, skewed, or stained. The PAYMENT RECEIVED amount is th
 }
 
 /**
+ * Structured output via tool-use: force the model to return a validated object matching `tool`'s
+ * input_schema (used by the NL→policy compiler). Returns the tool input, or `fallback` if no key.
+ * @returns {Promise<{source:'opus'|'fallback', data:object|null}>}
+ */
+export async function extractStructured({ system, prompt, tool, fallback = null }) {
+  const c = await client()
+  if (!c) return { source: 'fallback', data: fallback }
+  const resp = await c.messages.create({
+    model: MODEL,
+    max_tokens: 1024,
+    system,
+    tools: [tool],
+    tool_choice: { type: 'tool', name: tool.name },
+    messages: [{ role: 'user', content: prompt }],
+  })
+  const block = resp.content.find((b) => b.type === 'tool_use')
+  if (!block) throw new Error('model did not return a tool_use block')
+  return { source: 'opus', model: MODEL, data: block.input }
+}
+
+/**
  * Text reasoning (used by the rogue agent to author its own out-of-policy attempts).
  * @returns {Promise<{source:'opus'|'fallback', text:string}>}
  */

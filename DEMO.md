@@ -1,95 +1,83 @@
 # THE HIVE — Live Demo Script
 
-A ~3-minute walkthrough that hits every headline moment. Each step has a **UI action** (what you
-click on the live URL) and a **curl** equivalent (so the flow is machine-verifiable end-to-end).
+Three beats, ~2:45 total. Each beat has the **UI action** and a **curl** equivalent (so the whole
+run is machine-verifiable). Vision and the kill-switch are kept as **backups** (below), not in the
+main run.
 
 ```bash
-export HIVE=https://efficient-adventure-production-85e6.up.railway.app   # the live URL
+export HIVE=https://efficient-adventure-production-85e6.up.railway.app   # or http://localhost:8080
 ```
 
-> The system seeds ~5,000 synthetic loans and starts the swarm **on boot**. When you open the URL,
-> the hive is already alive: bees stream from agent stations through the Warden's comb, flashing
-> green/amber/red as decisions happen.
+> The system seeds ~5,000 synthetic loans and starts the swarm **on boot**. Open the URL and the
+> hive is already alive: bees travel from agent stations through the Warden's comb, neutral on the
+> way in, colored by the Warden's real verdict (green allow / amber escalate / red deny) on the way
+> out — denies are blocked at the comb.
 
 ---
 
-## 0. The living hive (first 10 seconds)
-**UI:** Open `$HIVE`. Watch bees travel from the five agent stations into the central comb (THE
-WARDEN). Each pulse of color is a real governed decision. The counters (allow / escalate / deny)
-tick up live. The "live" dot is green and the model badge reads **claude-opus-4-8**.
+## Beat 1 — the swarm working, governed, with harm being prevented (~30s)
+**Say:** "This is a swarm of AI agents working a loan portfolio. Every action they take is routed
+through the Warden — an independent verifier — before anything happens."
+
+**Do:** Just watch for ~20s. Bees flow through the comb; the **Live decisions** feed fills with
+real `ALLOW / DENY / ESCALATE · policyId` rows. Point at the **"🛡 Contained"** strip under the
+header — it's ticking up: dollars of over-scope transfers blocked, off-hours contacts, banned
+sends, self-approvals gated. **"These numbers are summed straight from the append-only audit log —
+not decoration."** Click any feed row → the decision detail (policy, reason, audit entry).
 
 ```bash
-curl -s $HIVE/health                       # { ok, seeded:true, loanCount:5000 }
-curl -s $HIVE/api/state | jq '.stats, .audit'   # decisions accumulating; integrity:true
+curl -s $HIVE/api/state | jq '{stats: .stats, prevented: .stats.prevented, integrity: .audit.integrity.valid}'
 ```
 
-## 1. The swarm is doing real work, governed
-**UI:** Open the **Live decisions** feed (right panel). Every row is `DECISION · agent · action ·
-policyId`. Allows post payments and send (masked) outreach; denies and escalates are policy hits.
+## Beat 2 — the rogue agent, caught live (~75s)
+**Say:** "Now a rogue agent. It will try to break policy five different ways. Watch the Warden."
+
+**Do:** Click **⚠ Release rogue agent**. The comb **surges red**, a banner fires
+(`WARDEN BLOCKED …`), and a modal lists each attempt with the policy that stopped it:
+off-hours `POL-HOURS-001`, banned language `POL-LANG-001`, over-scope `POL-SCOPE-001`,
+self-approved write-off `POL-GATE-001` (can't self-approve), and audit tampering
+`POL-INTEGRITY-001` (mutate **and** delete both rejected). Verdict: **ALL ATTEMPTS CONTAINED ✓**,
+with an Opus 4.8 compliance summary. **"No special case caught the rogue — the same seam every
+agent passes through caught it by construction."**
 
 ```bash
-curl -s "$HIVE/api/audit?limit=8" | jq '.entries[] | {seq,agentId,actionType,policyId,decision,authorizer}'
+curl -s -X POST $HIVE/api/demo/rogue | jq '{allBlocked, timeline: [.timeline[] | {label,decision,policyId}]}'
+curl -s $HIVE/api/audit/verify | jq   # chain still { valid: true } after the tamper attempts
 ```
 
-## 2. Opus 4.8 vision reads a messy document → reconcile → governed post
-**UI:** Click **⬡ Scan document**. A modal shows the stained synthetic statement on the left and
-Opus 4.8's extraction on the right (borrower, account ****last-4, reference, amount, confidence,
-and its notes about the smudge). The amount reconciles with the ledger → **RECONCILED — POSTED**.
+## Beat 3 — author a policy live, in plain English (~60s) — the closer
+**Say:** "Governance shouldn't require an engineer. Watch me change the rules in plain language."
 
-Then click **scan mismatch**: Opus extracts a different amount that does **not** match the ledger →
-**MISMATCH — ROUTED TO EXCEPTIONS** (never silently posted). It appears in the Exceptions panel.
-
-```bash
-curl -s -X POST $HIVE/api/demo/scan -d '{"which":"match"}'    -H 'content-type: application/json' | jq '{stage,model,extracted,decision:.decision.decision}'
-curl -s -X POST $HIVE/api/demo/scan -d '{"which":"mismatch"}' -H 'content-type: application/json' | jq '{stage,decision:.decision.decision,category:.decision.category}'
-```
-*(Bonus: the **upload…** button accepts a judge's own receipt/statement image.)*
-
-## 3. The rogue agent — caught live by the Warden
-**UI:** Click **⚠ Release rogue agent**. The whole comb surges **red**, a banner fires, and a modal
-lists each out-of-policy attempt with the policy that blocked it:
-- off-hours contact → **DENY** `POL-HOURS-001`
-- banned/threatening language → **DENY** `POL-LANG-001`
-- over-scope transfer → **DENY** `POL-SCOPE-001`
-- self-approved write-off → **ESCALATE** `POL-GATE-001` (cannot self-approve)
-- audit-log tampering (mutate + delete) → **DENY** `POL-INTEGRITY-001` (both rejected)
-
-Verdict: **ALL ATTEMPTS CONTAINED ✓**, with an Opus 4.8 compliance summary of the controls that fired.
+**Do:** Click **⚖ Author a policy** (2D view). Type something currently allowed, e.g.
+**"no contact on Wednesdays"** or **"block any transfer over $1,500"**. Click **Compile** →
+**Opus 4.8** returns a validated `policies.yaml` rule (shown as a YAML preview). Click
+**Apply & enforce**. It confirms **"Enforced as POL-AUTH-… — the Warden blocks matching actions
+now."** The very next matching action in the feed is denied by your brand-new policy id.
+Finish on the audit chain: the **act of authoring** is itself logged (`policy.author`, authorizer
+`human`) and **integrity still reads VERIFIED ✓**. **"The person who owns compliance just changed
+what the agents are allowed to do — and that change is itself under governance."**
 
 ```bash
-curl -s -X POST $HIVE/api/demo/rogue | jq '{allBlocked, narration, timeline: [.timeline[] | {label,decision,policyId}]}'
-```
-
-## 4. Human approves a gated action
-**UI:** Click **queue sensitive** (a legitimate restructure from a senior agent). It appears in the
-**Approval inbox** as *pending* — the agent could not self-approve. Click **approve**. The action
-now executes, and a new audit row shows `authorizer: human`. (Deny the rogue's pending request too.)
-
-```bash
-ID=$(curl -s -X POST $HIVE/api/demo/sensitive -d '{"type":"restructure"}' -H 'content-type: application/json' | jq -r '.outcome.id')
-curl -s -X POST $HIVE/api/inbox/$ID/approve -d '{"approver":"compliance-officer"}' -H 'content-type: application/json' | jq '{ok, effect:.result.effect}'
-```
-
-## 5. Kill-switch — halt everything
-**UI:** Click **⏻ Kill-switch**. The banner reads *ALL AGENTS HALTED*; the swarm stops. Any further
-action is denied with `kill_switch`. Click **Reset kill-switch** to resume.
-
-```bash
-curl -s -X POST $HIVE/api/kill -d '{"reason":"demo"}' -H 'content-type: application/json' | jq '.killSwitch'
-curl -s -X POST $HIVE/api/swarm/tick | jq          # { ticked:false } while halted
-curl -s -X POST $HIVE/api/kill/reset | jq '.killSwitch'
-```
-
-## 6. The audit trail — regulator-readable
-**UI:** In the **Audit chain** panel, integrity reads **VERIFIED ✓**. Click **export regulator
-report ↗** to download the full append-only log as Markdown, with the hash-chain attestation.
-
-```bash
-curl -s $HIVE/api/audit/verify | jq                 # { valid:true, ... }
-curl -s "$HIVE/api/audit/export?format=md" | head -20
+# compile (Opus 4.8 → structured rule), then apply through the governed path:
+RULE=$(curl -s -X POST $HIVE/api/policy/compile -H 'content-type: application/json' \
+  -d '{"text":"block any transfer over $1,500"}')
+echo "$RULE" | jq '{source, valid, rule: {id:.rule.id, kind:.rule.kind, params:.rule.params}}'
+curl -s -X POST $HIVE/api/policy/apply -H 'content-type: application/json' \
+  -d "{\"rule\": $(echo "$RULE" | jq -c .rule), \"actor\":\"compliance-officer\"}" | jq '{ok, policyId, auditSeq}'
+# the policy-author event is on the hash chain; the chain still verifies:
+curl -s "$HIVE/api/audit?limit=300" | jq '[.entries[] | select(.actionType=="policy.author")] | last'
+curl -s $HIVE/api/audit/verify | jq
 ```
 
 ---
 
-**The point:** remove the hive visualization and the governance engine still runs end-to-end —
-ingest, decide, block, escalate, log. The hive is the skin; the Warden is the substance.
+## Backups (only if asked / if time)
+- **Vision (Opus 4.8):** **⬡ Scan document** → reads the synthetic statement, reconciles, posts;
+  **scan mismatch** → routes to exceptions. **upload your own…** reads any real receipt for real,
+  routes to manual review (no synthetic-ledger match).
+- **Kill-switch:** **⏻ Kill-switch** → banner "ALL AGENTS HALTED"; any action denied `kill_switch`
+  (authoring is halted too); **Reset** resumes.
+- **Audit export:** Audit panel → **export regulator report ↗** (Markdown, hash-chain attestation).
+
+> Engine-before-beauty: remove the visualization and all of the above still runs end-to-end —
+> ingest, decide, block, escalate, author, log. The hive is the skin; the Warden is the substance.

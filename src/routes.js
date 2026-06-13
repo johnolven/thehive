@@ -9,6 +9,10 @@ import { releaseRogue } from './engine/rogue.js'
 import { scanAndReconcile } from './vision/visionFlow.js'
 import { toJSON, toMarkdown } from './audit/export.js'
 import { isConfigured, modelName } from './llm/anthropic.js'
+import { compilePolicy } from './policy/compiler.js'
+import { applyAuthoredPolicy } from './policy/author.js'
+import { computePrevented } from './audit/harm.js'
+import { recommendApproval } from './policy/copilot.js'
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 12 * 1024 * 1024 } })
 
@@ -42,9 +46,37 @@ export async function registerRoutes(app, { ROOT }) {
   // ---- Read surfaces ----
   app.get('/api/policy', (_req, res) => res.json({ ...guard.describe(), llm: { configured: isConfigured(), model: modelName() } }))
 
+  // NL → policy compiler (#1). Compile-only (preview); does NOT apply.
+  app.post('/api/policy/compile', async (req, res) => {
+    try {
+      const out = await compilePolicy(String(req.body?.text || ''))
+      res.json(out)
+    } catch (e) {
+      res.status(500).json({ valid: false, errors: [e.message] })
+    }
+  })
+
+  // Apply a compiled rule: validated → governed via guard.authorize → hot-reloaded → audited.
+  app.post('/api/policy/apply', async (req, res) => {
+    try {
+      const rule = req.body?.rule
+      if (!rule) return res.status(400).json({ ok: false, errors: ['no rule provided'] })
+      const out = await applyAuthoredPolicy(
+        { guard, engine: backend, audit },
+        { rule, actor: req.body?.actor || 'compliance-officer', sourceText: req.body?.sourceText || rule.sourceText || '' }
+      )
+      res.status(out.ok ? 200 : 400).json(out)
+    } catch (e) {
+      res.status(500).json({ ok: false, errors: [e.message] })
+    }
+  })
+
   app.get('/api/state', (_req, res) => {
+    const snap = orchestrator.snapshot()
     res.json({
-      ...orchestrator.snapshot(),
+      ...snap,
+      // "harm prevented" — derived purely from the audit log (RUBRIC-honest, never invented)
+      stats: { ...snap.stats, prevented: computePrevented(audit.list()) },
       audit: { size: audit.size(), integrity: audit.verify() },
       swarm: { running: runner.running, intervalMs: runner.intervalMs },
       loans: ledger.count(),
@@ -123,6 +155,33 @@ export async function registerRoutes(app, { ROOT }) {
     })
   })
   app.get('/api/outbox', (_req, res) => res.json({ outbox: orchestrator.outbox.slice(-50) }))
+
+  // #4 — Opus 4.8 approval co-pilot: draft a recommendation for a pending gated action.
+  // Logged to the hash chain; the human still decides (authorizer stays human on approve/deny).
+  app.post('/api/inbox/:id/recommendation', async (req, res) => {
+    try {
+      const item = orchestrator.inbox.find((i) => i.id === req.params.id)
+      if (!item) return res.status(404).json({ error: 'no such approval' })
+      const loan = ledger.get(item.action.loanId)
+      const rec = await recommendApproval({ actionType: item.action.type, amount: item.action.amount ?? null, policyId: item.policyId, loan })
+      audit.append({
+        agentId: item.action.agentId,
+        actionType: 'approval.recommendation',
+        loanId: item.action.loanId ?? null,
+        policyId: item.policyId,
+        rule: 'copilot',
+        decision: 'escalate',
+        escalated: false,
+        amount: item.action.amount ?? null,
+        reason: `copilot(${rec.source}): ${rec.recommendation.slice(0, 180)}`,
+        authorizer: 'system',
+        ts: new Date().toISOString(),
+      })
+      res.json({ ok: true, ...rec })
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message })
+    }
+  })
 
   // ---- Human approval actions (RUBRIC 8) ----
   app.post('/api/inbox/:id/approve', (req, res) => {

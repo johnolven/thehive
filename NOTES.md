@@ -84,6 +84,27 @@ hive renders live. Live: https://efficient-adventure-production-85e6.up.railway.
 - Verified: build clean (separate 909KB Hive3D chunk), 2D path pristine, chunk serves 200, 26/26
   tests green. Final 3D visual confirm = open localhost and click "3D View".
 
+## Round 2 additions (NL→policy, harm counter, co-pilot)
+- **#1 NL→policy compiler**: `src/policy/compiler.js` (Opus 4.8 tool-use → structured rule + offline
+  mini-parser), `src/policy/author.js` (governed apply: validate → guard.authorize gate →
+  engine.addRule hot-reload → audit). Engine gained `authoredRules` + `checkAuthored` (kinds:
+  contact_day/amount_cap/banned_phrase/contact_hours) merged into evaluate(). Persists to
+  `policies/authored.yaml` overlay (gitignored). UI: 2D-only "Author a policy" box.
+- **#2 harm prevented**: `src/audit/harm.js` pure aggregator over the audit log; added `amount` to
+  audit entries (guard #finalize) so $ blocked is provable from the export; `/api/state stats.prevented`;
+  UI headline strip.
+- **#4 co-pilot**: `src/policy/copilot.js` (Opus drafts a recommendation citing policyId + masked
+  borrower); `/api/inbox/:id/recommendation` logs it; shown in the approval modal. Human still authorizes.
+- Tests: 26 → 32 (compiler 3, harm 1, copilot 2). All green.
+
+## Failures → root causes → rules (round 2)
+- **Test contamination via authored.yaml overlay**: after exercising `/api/policy/apply` on the
+  running server, a `policies/authored.yaml` was persisted; the next `npm test` loaded it into every
+  buildSystem(), so the authored transfer-cap denied a previously-allowed transfer → 1 test failed.
+  Root cause: runtime overlay leaking into hermetic tests. Fix: `npm test` runs with
+  `HIVE_NO_OVERLAY=1`; the engine skips overlay load under that flag. Rule: runtime-persisted state
+  must be opt-out in tests; never let a server-written file change test outcomes.
+
 ## Working mode (current)
 - LOCAL ONLY. Do not push/deploy until the user says "push now" (push auto-deploys via Railway).
   Local commits are allowed. Working against http://localhost:8080.

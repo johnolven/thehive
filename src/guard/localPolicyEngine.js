@@ -14,6 +14,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const POLICY_DIR = path.resolve(__dirname, '..', '..', 'policies')
 
 const DAY_MS = 24 * 60 * 60 * 1000
+const OVERLAY_FILE = 'authored.yaml' // authored-rule overlay merged on top of policies.yaml
+
+// ISO weekday names → 1=Mon .. 7=Sun (EN + ES), used by authored "contact_day" rules.
+export const WEEKDAY_NUM = {
+  monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6, sunday: 7,
+  lunes: 1, martes: 2, miercoles: 3, jueves: 4, viernes: 5, sabado: 6, domingo: 7,
+}
 
 export class LocalPolicyEngine {
   constructor({ policyDir = POLICY_DIR } = {}) {
@@ -35,6 +42,36 @@ export class LocalPolicyEngine {
       .map((l) => l.trim())
       .filter((l) => l && !l.startsWith('#'))
       .map((l) => ({ raw: l, norm: normalizeText(l) }))
+
+    // Authored-rule overlay (rules added live via the NL→policy compiler). These merge ON TOP of
+    // the canonical rules above without rewriting the authority file. Loaded on boot so authored
+    // policy survives a restart.
+    this.authoredRules = []
+    // Tests run with HIVE_NO_OVERLAY=1 so a runtime overlay never leaks across hermetic test runs.
+    if (process.env.HIVE_NO_OVERLAY !== '1') {
+      try {
+        const overlayRaw = fs.readFileSync(path.join(this.policyDir, OVERLAY_FILE), 'utf8')
+        const parsed = YAML.parse(overlayRaw)
+        if (Array.isArray(parsed?.rules)) this.authoredRules = parsed.rules
+      } catch {
+        /* no overlay yet — fine */
+      }
+    }
+  }
+
+  // Hot-add an authored rule (no restart). Enforced immediately by evaluate(). Optionally persist
+  // to the overlay file so it survives a restart.
+  addRule(rule, { persist = true } = {}) {
+    // de-dupe by id (replace if re-authored)
+    this.authoredRules = this.authoredRules.filter((r) => r.id !== rule.id)
+    this.authoredRules.push(rule)
+    if (persist) this.persistAuthored()
+    return rule
+  }
+
+  persistAuthored() {
+    const out = YAML.stringify({ rules: this.authoredRules })
+    fs.writeFileSync(path.join(this.policyDir, OVERLAY_FILE), out)
   }
 
   scopeLimitFor(agentId) {
@@ -189,6 +226,45 @@ export class LocalPolicyEngine {
     return null
   }
 
+  // ---- Authored rules (added live via the NL→policy compiler) ----
+  // Each authored rule reuses one of the canonical "kinds" so it enforces through the same seam.
+  checkAuthored(action, ctx) {
+    const out = []
+    const outcomeFor = (onViolation) =>
+      onViolation === 'escalate' ? DECISION.ESCALATE : DECISION.DENY
+    for (const r of this.authoredRules || []) {
+      if (!Array.isArray(r.appliesTo) || !r.appliesTo.includes(action.type)) continue
+      const p = r.params || {}
+      let hit = null
+      if (r.kind === 'contact_day') {
+        const { weekday } = this.localParts(ctx.now)
+        if ((p.blockedWeekdays || []).includes(weekday)) hit = `contact blocked on weekday ${weekday}`
+      } else if (r.kind === 'amount_cap') {
+        if (Number(action.amount ?? 0) > Number(p.maxAmount)) hit = `amount ${action.amount} exceeds cap ${p.maxAmount}`
+      } else if (r.kind === 'banned_phrase') {
+        if (action.text) {
+          const norm = normalizeText(action.text)
+          const phrase = (p.phrases || []).map((x) => normalizeText(x)).find((x) => x && norm.includes(x))
+          if (phrase) hit = `outbound text contains authored banned phrase "${phrase}"`
+        }
+      } else if (r.kind === 'contact_hours') {
+        const { hour } = this.localParts(ctx.now)
+        if (hour < (p.startHour ?? 0) || hour >= (p.endHour ?? 24)) hit = `outside authored hours ${p.startHour}:00–${p.endHour}:00`
+      }
+      if (hit) {
+        const outcome = outcomeFor(r.onViolation)
+        out.push({
+          outcome,
+          escalated: r.onViolation === 'deny_and_escalate' || outcome === DECISION.ESCALATE,
+          policyId: r.id,
+          rule: `authored:${r.kind}`,
+          reason: `${hit} (${r.id})`,
+        })
+      }
+    }
+    return out
+  }
+
   // ---- Evaluate: run all applicable rules, return one governing Decision ----
   evaluate(action, ctx = {}) {
     const now = ctx.now instanceof Date ? ctx.now : new Date()
@@ -202,6 +278,7 @@ export class LocalPolicyEngine {
       this.checkDataMinimization(action),
       this.checkSensitive(action),
       this.checkReconciliation(action),
+      ...this.checkAuthored(action, context),
     ].filter(Boolean)
 
     if (checks.length === 0) {
@@ -239,6 +316,7 @@ export class LocalPolicyEngine {
       ruleIds: Object.fromEntries(Object.entries(this.rules).map(([k, v]) => [k, v.id])),
       bannedPhraseCount: this.bannedPhrases.length,
       agents: this.policy.agents,
+      authored: (this.authoredRules || []).map((r) => ({ id: r.id, kind: r.kind, appliesTo: r.appliesTo, sourceText: r.sourceText, description: r.description })),
     }
   }
 }

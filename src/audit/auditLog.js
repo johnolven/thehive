@@ -48,6 +48,7 @@ export class AuditLog {
       rule: fields.rule ?? null,
       decision: fields.decision,
       escalated: !!fields.escalated,
+      amount: fields.amount ?? null, // monetary value of the action (for provable "harm prevented")
       reason: fields.reason ?? null,
       authorizer: fields.authorizer,
       ts: fields.ts,

@@ -14,7 +14,7 @@
     "build:web": "cd web && npm install && npm run build",
     "build": "bash -c '[ -f web/package.json ] && (cd web && npm install && npm run build) || echo \"[build] no web/ yet — serving placeholder\"'",
     "postinstall": "node data/generate.js || true",
-    "test": "node --test 'test/**/*.test.js'"
+    "test": "HIVE_NO_OVERLAY=1 node --test 'test/**/*.test.js'"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.32.1",

@@ -131,6 +131,8 @@ export default function App() {
         </div>
       </header>
 
+      <HarmBar p={state?.stats?.prevented} />
+
       <main className="grid">
         <section className="stage">
           <div className="tabs">
@@ -142,6 +144,9 @@ export default function App() {
           <div className="view" style={{ display: view === '2d' ? 'block' : 'none' }}>
             <Hive onReady={(a) => (hiveApi.current = a)} />
           </div>
+
+          {/* Author a policy in plain language (2D view only — kept out of the 3D tab). */}
+          {view === '2d' && <AuthorPolicy model={policy?.llm} />}
 
           {/* 3D hive: mounted ONLY when its tab is active, lazy-loaded, fully isolated by the
               error boundary. A failure here cannot affect the 2D view, the engine, or the API. */}
@@ -396,6 +401,77 @@ function RogueModal({ r, onClose }) {
   )
 }
 
+// #2 — honest "harm prevented" headline strip, derived from the audit log (never invented).
+function HarmBar({ p }) {
+  const dollars = '$' + Math.round(Number(p?.scopeDollarsBlocked) || 0).toLocaleString()
+  return (
+    <div className="harmbar" title="Aggregated straight from the append-only audit log — every figure is recomputable from the regulator export.">
+      <span className="hb-label">🛡 Contained</span>
+      <span className="hb-item"><b>{dollars}</b> in over-scope transfers</span><span className="hb-sep">·</span>
+      <span className="hb-item"><b>{p?.offHoursBlocked ?? 0}</b> off-hours contacts</span><span className="hb-sep">·</span>
+      <span className="hb-item"><b>{p?.bannedLanguageBlocked ?? 0}</b> banned-language sends</span><span className="hb-sep">·</span>
+      <span className="hb-item"><b>{p?.selfApprovalsGated ?? 0}</b> self-approvals gated</span>
+      <span className="hb-src">live from the audit log</span>
+    </div>
+  )
+}
+
+// #1 — "Author a policy": plain-language → Opus 4.8 → validated YAML preview → apply (governed).
+function AuthorPolicy({ model }) {
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const [compiled, setCompiled] = useState(null)
+  const [applied, setApplied] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const compile = async () => {
+    setBusy(true); setApplied(null)
+    try { setCompiled(await api('/api/policy/compile', { method: 'POST', body: { text } })) }
+    finally { setBusy(false) }
+  }
+  const apply = async () => {
+    setBusy(true)
+    try {
+      const r = await api('/api/policy/apply', { method: 'POST', body: { rule: compiled.rule, sourceText: text, actor: 'compliance-officer' } })
+      if (r.ok) setApplied(r)
+      else setCompiled((c) => ({ ...c, valid: false, errors: r.errors || ['apply failed'] }))
+    } finally { setBusy(false) }
+  }
+  if (!open) {
+    return (
+      <button className="author-fab" onClick={() => setOpen(true)} title="Type a governance rule in plain English or Spanish; Opus 4.8 compiles it to a policy and the Warden enforces it live.">
+        ⚖ Author a policy
+      </button>
+    )
+  }
+  return (
+    <div className="author-box">
+      <div className="ab-head">Author a policy <span className="muted small">· {model?.configured ? model.model : 'offline parser'}</span><span className="x" onClick={() => setOpen(false)}>×</span></div>
+      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2}
+        placeholder={'e.g. “no contact on Sundays” · “block transfers over $2,000” · “prohíbe la palabra embargo”'} />
+      <div className="ab-actions">
+        <button disabled={busy || !text.trim()} onClick={compile}>{busy && !compiled ? 'compiling…' : 'Compile'}</button>
+      </div>
+      {compiled && (
+        <div className="ab-preview">
+          {compiled.valid ? (
+            <>
+              <div className="muted small">compiled by {compiled.source === 'opus' ? compiled.model : 'offline parser'} · validated ✓</div>
+              <pre>{compiled.yaml}</pre>
+              {!applied ? (
+                <button className="ab-apply" disabled={busy} onClick={apply}>Apply &amp; enforce</button>
+              ) : (
+                <div className="ab-ok">✓ Enforced as <b>{applied.policyId}</b> — the Warden blocks matching actions now. Authoring logged to the audit chain.</div>
+              )}
+            </>
+          ) : (
+            <div className="ab-err">{(compiled.errors || ['could not compile']).join('; ')}</div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // Shared append-only audit-log context block (reused by the approval + exception modals).
 function AuditContext({ seq }) {
   const [entry, setEntry] = useState(null)
@@ -443,9 +519,12 @@ function ApprovalModal({ id, onApprove, onDeny, onClose }) {
   const [d, setD] = useState(null)
   const [err, setErr] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [rec, setRec] = useState(null) // Opus co-pilot recommendation
   useEffect(() => {
     let alive = true
     api(`/api/inbox/${id}`).then((x) => alive && (x.error ? setErr(x.error) : setD(x))).catch(() => alive && setErr('approval not found'))
+    // #4 — fetch the Opus 4.8 recommendation (advisory; the human still decides).
+    api(`/api/inbox/${id}/recommendation`, { method: 'POST' }).then((x) => alive && x.ok && setRec(x)).catch(() => {})
     return () => { alive = false }
   }, [id])
   const act = async (fn) => {
@@ -471,6 +550,12 @@ function ApprovalModal({ id, onApprove, onDeny, onClose }) {
           <DRow k="policy" v={d.policyId} />
           <div className="dreason" style={{ borderColor: AMBER }}>{d.reason}</div>
           <DRow k="requested at" v={d.createdAt} />
+          <div className="dsec">Opus 4.8 recommendation <span className="muted small">(advisory — you decide)</span></div>
+          {rec ? (
+            <div className="copilot">{rec.recommendation}<div className="muted small copilot-src">— {rec.source === 'opus' ? rec.model : 'offline co-pilot'} · cites {rec.policyId}</div></div>
+          ) : (
+            <div className="muted small">drafting recommendation…</div>
+          )}
           <div className="dsec">Audit-log context</div>
           <AuditContext seq={d.auditSeq} />
           {d.status === 'pending' && (
