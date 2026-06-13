@@ -122,14 +122,31 @@ export default function Hive({ onReady }) {
         g.addChild(t)
       }
 
-      // human-review inbox marker (target for OVERTURNED appeals)
+      // human-review inbox marker — a DESTINATION INDICATOR, not a control. Drawn as a faint
+      // target reticle (corner brackets + crosshair) so it never reads as a clickable button;
+      // the actual approve/deny lives in the inbox column on the right.
       const im = st.inboxMarker
-      const inbox = new Graphics()
-      inbox.roundRect(im.x - 16, im.y - 12, 32, 24, 5).fill({ color: 0x14233a }).stroke({ width: 1.5, color: 0x4a6a9a })
-      g.addChild(inbox)
-      const il = new Text({ text: 'INBOX', style: { fill: 0x9fc0ff, fontSize: 9, fontFamily: 'monospace', letterSpacing: 1 } })
+      const mk = new Graphics()
+      const w = 22, h = 15, cs = 7
+      const brackets = [
+        [[-w, -h + cs], [-w, -h], [-w + cs, -h]],
+        [[w - cs, -h], [w, -h], [w, -h + cs]],
+        [[-w, h - cs], [-w, h], [-w + cs, h]],
+        [[w - cs, h], [w, h], [w, h - cs]],
+      ]
+      for (const [a, b, c] of brackets) {
+        mk.moveTo(im.x + a[0], im.y + a[1]).lineTo(im.x + b[0], im.y + b[1]).lineTo(im.x + c[0], im.y + c[1])
+      }
+      mk.stroke({ width: 1.25, color: 0x6a86ad, alpha: 0.6 })
+      // faint crosshair dot at the landing point
+      mk.circle(im.x, im.y, 2).fill({ color: 0x9fc0ff, alpha: 0.5 })
+      mk.moveTo(im.x - 5, im.y).lineTo(im.x + 5, im.y).moveTo(im.x, im.y - 5).lineTo(im.x, im.y + 5)
+        .stroke({ width: 0.75, color: 0x6a86ad, alpha: 0.4 })
+      g.addChild(mk)
+      const il = new Text({ text: 'human inbox →', style: { fill: 0x86a0c4, fontSize: 9, fontFamily: 'monospace', letterSpacing: 1, fontStyle: 'italic' } })
       il.anchor.set(0.5)
-      il.position.set(im.x, im.y + 22)
+      il.position.set(im.x, im.y + 26)
+      il.alpha = 0.8
       g.addChild(il)
     }
 

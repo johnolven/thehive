@@ -106,11 +106,19 @@ function Stations() {
           </group>
         )
       })}
-      {/* human-review inbox marker (target for OVERTURNED appeals) */}
-      <mesh position={INBOX}>
-        <boxGeometry args={[0.7, 0.5, 0.7]} />
-        <meshStandardMaterial color={0x14233a} emissive={0x2a4a7a} emissiveIntensity={0.5} metalness={0.3} roughness={0.6} />
-      </mesh>
+      {/* human-review inbox marker — a DESTINATION INDICATOR, not a control: a translucent
+          holographic target (wireframe cage + flat ring), so it never reads as a clickable object.
+          The real approve/deny lives in the inbox column. */}
+      <group position={INBOX}>
+        <mesh>
+          <boxGeometry args={[0.7, 0.5, 0.7]} />
+          <meshBasicMaterial color={0x4a6a9a} wireframe transparent opacity={0.45} toneMapped={false} />
+        </mesh>
+        <mesh rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.75, 0.02, 8, 48]} />
+          <meshBasicMaterial color={0x6a86ad} transparent opacity={0.5} toneMapped={false} />
+        </mesh>
+      </group>
     </group>
   )
 }
