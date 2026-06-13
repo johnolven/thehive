@@ -119,26 +119,52 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <span className="hex">⬡</span>
-          <div>
-            <div className="title">THE HIVE</div>
+          <div className="brand-txt">
+            <div className="title">THE&nbsp;HIVE</div>
             <div className="sub">live governance for agent swarms</div>
           </div>
         </div>
-        <div className="controls">
-          <button disabled={busy} onClick={() => scan('match')} title="REAL Opus 4.8 vision reads the seeded synthetic statement (account LN-100024), then reconciles the extracted amount against the ledger through the Warden → it matches, so it POSTS. Safe & reliable on camera.">⬡ Scan document</button>
-          <button disabled={busy} onClick={() => scan('mismatch')} className="ghost" title="REAL Opus 4.8 vision reads a seeded statement whose amount does NOT match the ledger → the Warden routes it to the exception queue (never posts). Safe & reliable on camera.">scan mismatch</button>
-          <button disabled={busy} onClick={() => fileRef.current?.click()} className="ghost" title="Upload ANY image/receipt — Opus 4.8 REALLY reads it live (real extraction). It only reconciles if the doc references a synthetic ledger account; a real-world receipt is extracted and routed to manual review (no fake posting).">upload your own…</button>
-          <input ref={fileRef} type="file" accept="image/*" hidden onChange={onUpload} />
-          <button disabled={busy} onClick={releaseRogue} className="danger" title="Unleash a rogue agent that tries to break policy (off-hours, threats, over-scope, self-approval, log tampering). The Warden catches each one live.">⚠ Release rogue agent</button>
-          <button disabled={busy} onClick={queueSensitive} className="ghost" title="Queue a legitimate write-off/restructure that requires human sign-off — it lands in the approval inbox for you to approve.">queue sensitive</button>
-          <button disabled={busy} onClick={() => appealDemo('discretionary')} className="appeal" title="appeals-01 files an appeal on a DISCRETIONARY denial (frequency cap): Opus 4.8 argues from masked loan context → the Warden OVERTURNS to human review (never auto-grants). Reinforces RUBRIC 8.">⚖ File appeal</button>
-          <button disabled={busy} onClick={() => appealDemo('immutable')} className="ghost" title="Appeal an IMMUTABLE denial (banned language): the Warden auto-rejects → UPHELD · POLICY IMMUTABLE. The hard floor that no argument moves.">appeal (immutable)</button>
-          <button onClick={toggleKill} className={killed ? 'warn-on' : 'warn'} title="Global halt: when engaged, the Warden refuses every agent action until you reset it.">{killed ? '▶ Reset kill-switch' : '⏻ Kill-switch'}</button>
-        </div>
-        <div className="status">
-          <span className={'dot ' + (connected ? 'ok' : '')} />
-          <span className="muted">{connected ? 'live' : 'reconnecting'}</span>
-          <span className="model">{policy?.llm?.configured ? policy.llm.model : 'offline'}</span>
+
+        <nav className="controls">
+          <div className="cgroup">
+            <span className="cglabel">Vision</span>
+            <div className="cbtns">
+              <button className="primary" disabled={busy} onClick={() => scan('match')} title="REAL Opus 4.8 vision reads the seeded synthetic statement (account LN-100024), then reconciles the extracted amount against the ledger through the Warden → it matches, so it POSTS. Safe & reliable on camera.">⬡ Scan document</button>
+              <button className="ghost" disabled={busy} onClick={() => scan('mismatch')} title="REAL Opus 4.8 vision reads a seeded statement whose amount does NOT match the ledger → the Warden routes it to the exception queue (never posts). Safe & reliable on camera.">scan mismatch</button>
+              <button className="ghost" disabled={busy} onClick={() => fileRef.current?.click()} title="Upload ANY image/receipt — Opus 4.8 REALLY reads it live (real extraction). It only reconciles if the doc references a synthetic ledger account; a real-world receipt is extracted and routed to manual review (no fake posting).">upload your own…</button>
+              <input ref={fileRef} type="file" accept="image/*" hidden onChange={onUpload} />
+            </div>
+          </div>
+
+          <div className="cgroup">
+            <span className="cglabel">Demo</span>
+            <div className="cbtns">
+              <button className="danger" disabled={busy} onClick={releaseRogue} title="Unleash a rogue agent that tries to break policy (off-hours, threats, over-scope, self-approval, log tampering). The Warden catches each one live.">⚠ Release rogue agent</button>
+              <button className="ghost" disabled={busy} onClick={queueSensitive} title="Queue a legitimate write-off/restructure that requires human sign-off — it lands in the approval inbox for you to approve.">queue sensitive</button>
+            </div>
+          </div>
+
+          <div className="cgroup">
+            <span className="cglabel">Appeals</span>
+            <div className="cbtns">
+              <button className="appeal" disabled={busy} onClick={() => appealDemo('discretionary')} title="appeals-01 files an appeal on a DISCRETIONARY denial (frequency cap): Opus 4.8 argues from masked loan context → the Warden OVERTURNS to human review (never auto-grants). Reinforces RUBRIC 8.">⚖ File appeal</button>
+              <button className="ghost" disabled={busy} onClick={() => appealDemo('immutable')} title="Appeal an IMMUTABLE denial (banned language): the Warden auto-rejects → UPHELD · POLICY IMMUTABLE. The hard floor that no argument moves.">appeal (immutable)</button>
+            </div>
+          </div>
+        </nav>
+
+        <div className="sysbar">
+          <div className="cgroup sys">
+            <span className="cglabel">System</span>
+            <div className="cbtns">
+              <button onClick={toggleKill} className={killed ? 'warn-on' : 'warn'} title="Global halt: when engaged, the Warden refuses every agent action until you reset it.">{killed ? '▶ Reset kill-switch' : '⏻ Kill-switch'}</button>
+            </div>
+          </div>
+          <div className="status">
+            <span className={'dot ' + (connected ? 'ok' : '')} />
+            <span className="muted">{connected ? 'live' : 'reconnecting'}</span>
+            <span className="model">{policy?.llm?.configured ? policy.llm.model : 'offline'}</span>
+          </div>
         </div>
       </header>
 
