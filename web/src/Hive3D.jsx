@@ -20,7 +20,13 @@ const COLORS = {
 const AGENTS = ['collector-01', 'collector-02', 'collector-03', 'servicer-01', 'servicer-02', 'rogue', 'appeals']
 const RING = 7
 const CENTER = new THREE.Vector3(0, 1.2, 0) // the Warden core centroid — beams anchor here exactly
-const INBOX = new THREE.Vector3(RING * 0.55, 1.2, -RING * 0.55) // human-review inbox (overturn target)
+// human-review inbox (overturn target): in the open gap between collector-01 (0°) and appeals
+// (-51°), pushed just outside the ring and slightly elevated so it never overlaps a station.
+const INBOX = (() => {
+  const a = (-25.7 * Math.PI) / 180
+  const r = RING * 1.3
+  return new THREE.Vector3(Math.cos(a) * r, 1.4, Math.sin(a) * r)
+})()
 const MAX_BEAMS = 96
 
 function stationPos(id) {

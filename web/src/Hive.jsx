@@ -80,8 +80,15 @@ export default function Hive({ onReady }) {
           appeals: id === 'appeals',
         })
       })
-      // human-review inbox marker (where OVERTURNED appeals are routed)
-      st.inboxMarker = { x: st.comb.x + ring * 0.62, y: st.comb.y - ring * 0.5 }
+      // human-review inbox marker (where OVERTURNED appeals are routed). Placed in the OPEN GAP
+      // between the two right-side nodes (collector-02 @ idx1, collector-03 @ idx2 → bisector idx
+      // 1.5), pushed just OUTSIDE the station ring so it never overlaps a node, label, or spoke.
+      const mAng = (-Math.PI / 2) + (1.5 / all.length) * Math.PI * 2
+      let mx = st.comb.x + Math.cos(mAng) * ring * 1.24
+      let my = st.comb.y + Math.sin(mAng) * ring * 1.24
+      mx = Math.min(mx, w - 76) // safety: stay on-canvas with padding for the label/reticle
+      my = Math.max(my, 46)
+      st.inboxMarker = { x: mx, y: my }
     }
 
     const drawStatic = () => {
