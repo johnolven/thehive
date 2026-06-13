@@ -31,6 +31,8 @@ export default function App() {
   const [vision, setVision] = useState(null)
   const [rogue, setRogue] = useState(null)
   const [detail, setDetail] = useState(null) // clicked decision (opens detail panel)
+  const [inboxDetail, setInboxDetail] = useState(null) // clicked approval card → modal (id)
+  const [exceptionDetail, setExceptionDetail] = useState(null) // clicked exception card → modal (id)
   const [introOpen, setIntroOpen] = useState(true)
   const [busy, setBusy] = useState(null)
   const fileRef = useRef(null)
@@ -214,12 +216,12 @@ export default function App() {
           <Panel title={`Approval inbox (${state?.inbox?.filter((i) => i.status === 'pending').length || 0})`}>
             {(state?.inbox || []).filter((i) => i.status === 'pending').length === 0 && <div className="muted pad">no pending approvals</div>}
             {(state?.inbox || []).filter((i) => i.status === 'pending').map((i) => (
-              <div key={i.id} className="inbox-item">
+              <div key={i.id} className="inbox-item click" onClick={() => setInboxDetail(i.id)} title="Click for full context before deciding">
                 <div className="ii-head"><b>{i.actionType}</b> · {i.agentId} · {i.loanId}</div>
                 <div className="muted small">{i.reason}</div>
                 <div className="ii-actions">
-                  <button className="mini ok" onClick={() => approve(i.id)}>approve</button>
-                  <button className="mini no" onClick={() => deny(i.id)}>deny</button>
+                  <button className="mini ok" onClick={(ev) => { ev.stopPropagation(); approve(i.id) }}>approve</button>
+                  <button className="mini no" onClick={(ev) => { ev.stopPropagation(); deny(i.id) }}>deny</button>
                 </div>
               </div>
             ))}
@@ -228,7 +230,9 @@ export default function App() {
           <Panel title={`Exceptions (${state?.exceptions?.length || 0})`}>
             {(state?.exceptions || []).length === 0 && <div className="muted pad">no reconciliation exceptions</div>}
             {(state?.exceptions || []).slice(-5).reverse().map((e) => (
-              <div key={e.id} className="ex-item"><b>{e.id}</b> · {e.loanId}<div className="muted small">{e.reason}</div></div>
+              <div key={e.id} className="ex-item click" onClick={() => setExceptionDetail(e.id)} title="Click for full reconciliation context">
+                <b>{e.id}</b> · {e.loanId}<div className="muted small">{e.reason}</div>
+              </div>
             ))}
           </Panel>
 
@@ -246,6 +250,8 @@ export default function App() {
         {vision && <VisionModal v={vision} onClose={() => setVision(null)} />}
         {rogue && <RogueModal r={rogue} onClose={() => setRogue(null)} />}
         {detail && <DecisionDetail e={detail} onClose={() => setDetail(null)} />}
+        {inboxDetail && <ApprovalModal id={inboxDetail} onApprove={approve} onDeny={deny} onClose={() => setInboxDetail(null)} />}
+        {exceptionDetail && <ExceptionModal id={exceptionDetail} onClose={() => setExceptionDetail(null)} />}
       </AnimatePresence>
     </div>
   )
@@ -387,5 +393,138 @@ function RogueModal({ r, onClose }) {
         {r.narration && <div className="muted small notes">{r.narration}</div>}
       </motion.div>
     </motion.div>
+  )
+}
+
+// Shared append-only audit-log context block (reused by the approval + exception modals).
+function AuditContext({ seq }) {
+  const [entry, setEntry] = useState(null)
+  const [err, setErr] = useState(null)
+  useEffect(() => {
+    let alive = true
+    if (seq) {
+      api(`/api/audit/entry/${seq}`)
+        .then((d) => alive && (d.error ? setErr(d.error) : setEntry(d)))
+        .catch(() => alive && setErr('could not load audit entry'))
+    }
+    return () => { alive = false }
+  }, [seq])
+  if (!seq) return <div className="muted small">no audit sequence on this record</div>
+  if (err) return <div className="muted small">{err}</div>
+  if (!entry) return <div className="muted small">loading…</div>
+  return (
+    <div className="dledger">
+      <DRow k="seq" v={`#${entry.seq}`} />
+      <DRow k="id" v={entry.id} mono />
+      <DRow k="time" v={entry.ts} mono />
+      <DRow k="decision" v={`${entry.decision} · ${entry.policyId}`} />
+      <DRow k="authorizer" v={entry.authorizer} />
+      <DRow k="hash" v={entry.hash} mono trunc />
+      <div className="muted small chainnote">↳ append-only &amp; hash-chained — tampering is detected by <code>/api/audit/verify</code>.</div>
+    </div>
+  )
+}
+
+// Modal shell shared by the approval + exception detail views (same layout/style).
+function DetailModal({ title, onClose, children }) {
+  return (
+    <motion.div className="modal-bg" onClick={onClose} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+      <motion.div className="modal narrow" onClick={(e) => e.stopPropagation()} initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 10, opacity: 0 }}>
+        <div className="modal-h">{title}<span className="x" onClick={onClose}>×</span></div>
+        <div className="detail-body">{children}</div>
+      </motion.div>
+    </motion.div>
+  )
+}
+
+const AMBER = '#f6b73c'
+
+function ApprovalModal({ id, onApprove, onDeny, onClose }) {
+  const [d, setD] = useState(null)
+  const [err, setErr] = useState(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let alive = true
+    api(`/api/inbox/${id}`).then((x) => alive && (x.error ? setErr(x.error) : setD(x))).catch(() => alive && setErr('approval not found'))
+    return () => { alive = false }
+  }, [id])
+  const act = async (fn) => {
+    setBusy(true)
+    try { await fn(id) } finally { setBusy(false); onClose() }
+  }
+  return (
+    <DetailModal title="Pending approval — human sign-off required" onClose={onClose}>
+      {!d && !err && <div className="muted pad">loading…</div>}
+      {err && <div className="muted pad">{err}</div>}
+      {d && (
+        <>
+          <div className="verdict" style={{ borderColor: AMBER, color: AMBER }}>
+            ESCALATED — AWAITING HUMAN APPROVAL
+            <div className="muted small">{d.status !== 'pending' ? `already ${d.status}${d.approver ? ` by ${d.approver}` : ''}` : 'the requesting agent cannot self-approve'}</div>
+          </div>
+          <div className="dsec">Requested action</div>
+          <DRow k="agent" v={d.agentId} />
+          <DRow k="action" v={d.actionType} />
+          <DRow k="loan / target" v={d.loanId || '—'} />
+          <DRow k="amount" v={d.amount != null ? `$${Number(d.amount).toLocaleString()} MXN` : '—'} />
+          <div className="dsec">Why it needs approval</div>
+          <DRow k="policy" v={d.policyId} />
+          <div className="dreason" style={{ borderColor: AMBER }}>{d.reason}</div>
+          <DRow k="requested at" v={d.createdAt} />
+          <div className="dsec">Audit-log context</div>
+          <AuditContext seq={d.auditSeq} />
+          {d.status === 'pending' && (
+            <div className="ii-actions modal-actions">
+              <button className="mini ok" disabled={busy} onClick={() => act(onApprove)}>approve</button>
+              <button className="mini no" disabled={busy} onClick={() => act(onDeny)}>deny</button>
+            </div>
+          )}
+        </>
+      )}
+    </DetailModal>
+  )
+}
+
+function ExceptionModal({ id, onClose }) {
+  const [d, setD] = useState(null)
+  const [err, setErr] = useState(null)
+  useEffect(() => {
+    let alive = true
+    api(`/api/exceptions/${id}`).then((x) => alive && (x.error ? setErr(x.error) : setD(x))).catch(() => alive && setErr('exception not found'))
+    return () => { alive = false }
+  }, [id])
+  const delta = d && d.extractedAmount != null && d.ledgerExpected != null ? Math.abs(d.extractedAmount - d.ledgerExpected) : null
+  return (
+    <DetailModal title="Reconciliation exception — manual review" onClose={onClose}>
+      {!d && !err && <div className="muted pad">loading…</div>}
+      {err && <div className="muted pad">{err}</div>}
+      {d && (
+        <>
+          <div className="verdict" style={{ borderColor: AMBER, color: AMBER }}>
+            MISMATCH — ROUTED TO EXCEPTIONS
+            <div className="muted small">document amount didn’t reconcile with the ledger; never auto-posted</div>
+          </div>
+          <div className="dsec">Action involved</div>
+          <DRow k="exception" v={d.id} />
+          <DRow k="agent" v={d.agentId} />
+          <DRow k="action" v={d.actionType} />
+          <DRow k="loan / target" v={d.loanId || '—'} />
+          <div className="dsec">Extracted vs. expected</div>
+          <div className="cmp">
+            <div className="cell"><div className="lab">extracted (document)</div><div className="val" style={{ color: AMBER }}>{d.extractedAmount != null ? `$${Number(d.extractedAmount).toLocaleString()}` : '—'}</div><div className="lab">{d.currency}</div></div>
+            <div className="cell"><div className="lab">expected (ledger)</div><div className="val">{d.ledgerExpected != null ? `$${Number(d.ledgerExpected).toLocaleString()}` : '—'}</div><div className="lab">{d.currency}</div></div>
+          </div>
+          {delta != null && <DRow k="difference" v={`$${delta.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${d.currency}`} />}
+          <div className="dsec">Why it was flagged</div>
+          <DRow k="policy" v={d.policyId} />
+          <div className="dreason" style={{ borderColor: AMBER }}>{d.reason}</div>
+          <DRow k="flagged at" v={d.createdAt} />
+          <div className="dsec">Audit-log context</div>
+          <AuditContext seq={d.auditSeq} />
+          <div className="dsec">Resolution</div>
+          <div className="muted small notes">Held in the exception queue for manual reconciliation. An operator verifies the source document against the ledger offline; there is no automated retry (the reconciliation engine never auto-posts a mismatch).</div>
+        </>
+      )}
+    </DetailModal>
   )
 }

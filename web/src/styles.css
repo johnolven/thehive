@@ -170,6 +170,19 @@ body {
 .chainnote { padding: 8px 0 2px; line-height: 1.4; }
 .chainnote code { color: var(--amber); }
 
+/* clickable approval / exception cards */
+.inbox-item.click, .ex-item.click { cursor: pointer; transition: border-color .12s, background .12s; }
+.inbox-item.click:hover, .ex-item.click:hover { border-color: #355; background: #0e151f; }
+
+/* shared detail modal (approval + exception), consistent with the other modals */
+.modal.narrow { width: min(560px, 94vw); }
+.detail-body { padding: 16px 18px 22px; }
+.modal-actions { margin-top: 18px; justify-content: flex-end; }
+.cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 4px 0 8px; }
+.cmp .cell { background: #0c1119; border: 1px solid var(--edge); border-radius: 10px; padding: 12px 10px; text-align: center; }
+.cmp .cell .lab { font-size: 11px; color: var(--muted); }
+.cmp .cell .val { font-size: 22px; font-weight: 800; margin: 4px 0; }
+
 /* mobile / narrow viewport */
 @media (max-width: 820px) {
   body { overflow: auto; }

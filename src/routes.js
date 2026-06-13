@@ -80,6 +80,48 @@ export async function registerRoutes(app, { ROOT }) {
 
   app.get('/api/inbox', (_req, res) => res.json({ inbox: orchestrator.snapshot().inbox }))
   app.get('/api/exceptions', (_req, res) => res.json({ exceptions: orchestrator.snapshot().exceptions }))
+
+  // Read-only detail for the approval-card modal (full context for a human decision).
+  // Pure serialization of an existing inbox item — no change to approval logic.
+  app.get('/api/inbox/:id', (req, res) => {
+    const item = orchestrator.inbox.find((i) => i.id === req.params.id)
+    if (!item) return res.status(404).json({ error: 'no such approval' })
+    res.json({
+      id: item.id,
+      agentId: item.action.agentId,
+      actionType: item.action.type,
+      loanId: item.action.loanId ?? null,
+      amount: item.action.amount ?? null,
+      policyId: item.policyId,
+      reason: item.reason,
+      status: item.status,
+      createdAt: item.createdAt,
+      approver: item.approver ?? null,
+      auditSeq: item.auditSeq ?? null,
+    })
+  })
+
+  // Read-only detail for the exception-card modal (extracted vs expected, policy, audit).
+  // Pure serialization of an existing exception — no change to reconciliation logic.
+  app.get('/api/exceptions/:id', (req, res) => {
+    const ex = orchestrator.exceptions.find((e) => e.id === req.params.id)
+    if (!ex) return res.status(404).json({ error: 'no such exception' })
+    res.json({
+      id: ex.id,
+      agentId: ex.action.agentId,
+      actionType: ex.action.type,
+      loanId: ex.action.loanId ?? null,
+      extractedAmount: ex.action.extractedAmount ?? ex.action.amount ?? null,
+      ledgerExpected: ex.action.ledgerExpected ?? null,
+      currency: 'MXN',
+      policyId: ex.decision.policyId,
+      rule: ex.decision.rule,
+      reason: ex.decision.reason,
+      category: ex.decision.category ?? null,
+      createdAt: ex.createdAt,
+      auditSeq: ex.decision.auditSeq ?? null,
+    })
+  })
   app.get('/api/outbox', (_req, res) => res.json({ outbox: orchestrator.outbox.slice(-50) }))
 
   // ---- Human approval actions (RUBRIC 8) ----
