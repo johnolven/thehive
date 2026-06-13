@@ -1,7 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import Hive from './Hive.jsx'
+import ErrorBoundary from './ErrorBoundary.jsx'
 import { api, uploadDoc, useEventStream, usePoll } from './api.js'
+
+// 3D view is lazy-loaded so three/R3F never even parse unless the bonus tab is opened —
+// keeps the 2D demo path lean and fully isolated from the 3D code.
+const Hive3D = lazy(() => import('./Hive3D.jsx'))
 
 const DECISION_COLOR = { allow: '#36d399', deny: '#ff4d4d', escalate: '#f6b73c' }
 
@@ -11,6 +16,8 @@ function decisionLabel(d) {
 
 export default function App() {
   const hiveApi = useRef(null)
+  const hive3dApi = useRef(null) // populated by the 3D tab while it's mounted; null otherwise
+  const [view, setView] = useState('2d') // '2d' (primary) | '3d' (bonus)
   const [feed, setFeed] = useState([])
   const [counts, setCounts] = useState({ allow: 0, deny: 0, escalate: 0 })
   const [flash, setFlash] = useState(null) // {type, text}
@@ -29,6 +36,7 @@ export default function App() {
       if (evt.type === 'decision') {
         const p = evt.payload
         hiveApi.current?.decision(p)
+        hive3dApi.current?.decision(p) // same live data to the 3D tab when it's mounted
         setFeed((f) => [{ ...p, _id: evt.id }, ...f].slice(0, 60))
         setCounts((c) => ({ ...c, [p.decision]: (c[p.decision] || 0) + 1 }))
         if (p.decision === 'deny' && (p.rogue || String(p.agentId).startsWith('rogue'))) {
@@ -37,6 +45,7 @@ export default function App() {
       } else if (evt.type === 'rogue') {
         if (evt.payload.status === 'released') {
           hiveApi.current?.rogueSurge()
+          hive3dApi.current?.rogueSurge()
           setFlash({ type: 'rogue', text: `ROGUE AGENT RELEASED · ${evt.payload.agentId}` })
         }
       } else if (evt.type === 'killswitch') {
@@ -115,7 +124,27 @@ export default function App() {
 
       <main className="grid">
         <section className="stage">
-          <Hive onReady={(a) => (hiveApi.current = a)} />
+          <div className="tabs">
+            <button className={view === '2d' ? 'tab on' : 'tab'} onClick={() => setView('2d')} title="The stable, primary demo view (PixiJS 2D)">2D View</button>
+            <button className={view === '3d' ? 'tab on' : 'tab'} onClick={() => setView('3d')} title="Bonus: the same live decisions as a 3D scene (Three.js)">3D View <span className="beta">beta</span></button>
+          </div>
+
+          {/* 2D hive: always mounted (primary, kept warm); just hidden when the 3D tab is active. */}
+          <div className="view" style={{ display: view === '2d' ? 'block' : 'none' }}>
+            <Hive onReady={(a) => (hiveApi.current = a)} />
+          </div>
+
+          {/* 3D hive: mounted ONLY when its tab is active, lazy-loaded, fully isolated by the
+              error boundary. A failure here cannot affect the 2D view, the engine, or the API. */}
+          {view === '3d' && (
+            <div className="view">
+              <ErrorBoundary>
+                <Suspense fallback={<div className="threed-fallback"><div className="hex">⬡</div><div className="tf-title">loading 3D…</div></div>}>
+                  <Hive3D apiRef={hive3dApi} />
+                </Suspense>
+              </ErrorBoundary>
+            </div>
+          )}
 
           <AnimatePresence>
             {introOpen && (

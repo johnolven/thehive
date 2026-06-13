@@ -70,6 +70,20 @@ File-based memory: failures → root causes → distilled rules. Consult before 
   entry via new read-only /api/audit/entry/:seq). Onboarding intro banner + tooltips + legend.
   Mobile-responsive stacking. Rebuilt + redeployed; final verifier run is post-UX (bundle index-DCOLKY0j.js).
 
-## DONE
+## DONE (core)
 All RUBRIC rules PASS (independent verifier, twice) + 26/26 tests + DEMO.md clean on the live URL +
 hive renders live. Live: https://efficient-adventure-production-85e6.up.railway.app
+
+## 3D View tab (bonus, additive, isolated)
+- New tab "3D View" renders the SAME live SSE decisions as a Three.js / R3F scene (bees as 3D
+  spheres through a glowing Warden core; green/amber/red; bloom). New files only: web/src/Hive3D.jsx,
+  web/src/ErrorBoundary.jsx. 2D Hive.jsx, the engine, and the API are UNCHANGED.
+- Isolation: Hive3D is a lazy() chunk (three/R3F never load on the 2D path), mounted only when its
+  tab is active, wrapped in an ErrorBoundary, and clears its apiRef on unmount. SSE handler dual-
+  dispatches null-safe. A 3D failure cannot affect the 2D view, the engine, or the API.
+- Verified: build clean (separate 909KB Hive3D chunk), 2D path pristine, chunk serves 200, 26/26
+  tests green. Final 3D visual confirm = open localhost and click "3D View".
+
+## Working mode (current)
+- LOCAL ONLY. Do not push/deploy until the user says "push now" (push auto-deploys via Railway).
+  Local commits are allowed. Working against http://localhost:8080.
