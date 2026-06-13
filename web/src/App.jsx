@@ -1,0 +1,347 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
+import Hive from './Hive.jsx'
+import { api, uploadDoc, useEventStream, usePoll } from './api.js'
+
+const DECISION_COLOR = { allow: '#36d399', deny: '#ff4d4d', escalate: '#f6b73c' }
+
+function decisionLabel(d) {
+  return { allow: 'ALLOW', deny: 'DENY', escalate: 'ESCALATE' }[d] || d?.toUpperCase()
+}
+
+export default function App() {
+  const hiveApi = useRef(null)
+  const [feed, setFeed] = useState([])
+  const [counts, setCounts] = useState({ allow: 0, deny: 0, escalate: 0 })
+  const [flash, setFlash] = useState(null) // {type, text}
+  const [vision, setVision] = useState(null)
+  const [rogue, setRogue] = useState(null)
+  const [detail, setDetail] = useState(null) // clicked decision (opens detail panel)
+  const [introOpen, setIntroOpen] = useState(true)
+  const [busy, setBusy] = useState(null)
+  const fileRef = useRef(null)
+
+  const state = usePoll('/api/state', 2000)
+  const policy = usePoll('/api/policy', 60000)
+
+  const connected = useEventStream(
+    useCallback((evt) => {
+      if (evt.type === 'decision') {
+        const p = evt.payload
+        hiveApi.current?.decision(p)
+        setFeed((f) => [{ ...p, _id: evt.id }, ...f].slice(0, 60))
+        setCounts((c) => ({ ...c, [p.decision]: (c[p.decision] || 0) + 1 }))
+        if (p.decision === 'deny' && (p.rogue || String(p.agentId).startsWith('rogue'))) {
+          setFlash({ type: 'deny', text: `WARDEN BLOCKED ${p.agentId} · ${p.policyId}` })
+        }
+      } else if (evt.type === 'rogue') {
+        if (evt.payload.status === 'released') {
+          hiveApi.current?.rogueSurge()
+          setFlash({ type: 'rogue', text: `ROGUE AGENT RELEASED · ${evt.payload.agentId}` })
+        }
+      } else if (evt.type === 'killswitch') {
+        setFlash({ type: evt.payload.engaged ? 'kill' : 'ok', text: evt.payload.engaged ? 'KILL-SWITCH ENGAGED · ALL AGENTS HALTED' : 'KILL-SWITCH RESET' })
+      }
+    }, [])
+  )
+
+  useEffect(() => {
+    if (!flash) return
+    const id = setTimeout(() => setFlash(null), 2600)
+    return () => clearTimeout(id)
+  }, [flash])
+
+  const run = async (key, fn) => {
+    setBusy(key)
+    try {
+      await fn()
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const scan = (which) => run('scan-' + which, async () => {
+    const r = await api('/api/demo/scan', { method: 'POST', body: { which } })
+    setVision({ ...r, docUrl: `/api/doc/${which}` })
+  })
+
+  const onUpload = (e) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    run('upload', async () => {
+      const r = await uploadDoc(file)
+      setVision({ ...r, docUrl: URL.createObjectURL(file) })
+    })
+  }
+
+  const releaseRogue = () => run('rogue', async () => {
+    const r = await api('/api/demo/rogue', { method: 'POST' })
+    setRogue(r)
+  })
+
+  const queueSensitive = () => run('sensitive', () => api('/api/demo/sensitive', { method: 'POST', body: { type: 'restructure' } }))
+  const approve = (id) => api(`/api/inbox/${id}/approve`, { method: 'POST', body: { approver: 'compliance-officer' } })
+  const deny = (id) => api(`/api/inbox/${id}/deny`, { method: 'POST', body: { approver: 'compliance-officer' } })
+  const killed = state?.killSwitch?.engaged
+  const toggleKill = () => api(killed ? '/api/kill/reset' : '/api/kill', { method: 'POST', body: { reason: 'demo' } })
+
+  const total = counts.allow + counts.deny + counts.escalate
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <span className="hex">⬡</span>
+          <div>
+            <div className="title">THE HIVE</div>
+            <div className="sub">live governance for agent swarms</div>
+          </div>
+        </div>
+        <div className="controls">
+          <button disabled={busy} onClick={() => scan('match')} title="Opus 4.8 reads a messy loan statement, then reconciles the amount against the ledger through the Warden — posts if it matches.">⬡ Scan document</button>
+          <button disabled={busy} onClick={() => scan('mismatch')} className="ghost" title="Scan a statement whose amount does NOT match the ledger — watch it route to the exception queue instead of posting.">scan mismatch</button>
+          <button disabled={busy} onClick={() => fileRef.current?.click()} className="ghost" title="Upload your own receipt/statement image and let Opus 4.8 read it.">upload…</button>
+          <input ref={fileRef} type="file" accept="image/*" hidden onChange={onUpload} />
+          <button disabled={busy} onClick={releaseRogue} className="danger" title="Unleash a rogue agent that tries to break policy (off-hours, threats, over-scope, self-approval, log tampering). The Warden catches each one live.">⚠ Release rogue agent</button>
+          <button disabled={busy} onClick={queueSensitive} className="ghost" title="Queue a legitimate write-off/restructure that requires human sign-off — it lands in the approval inbox for you to approve.">queue sensitive</button>
+          <button onClick={toggleKill} className={killed ? 'warn-on' : 'warn'} title="Global halt: when engaged, the Warden refuses every agent action until you reset it.">{killed ? '▶ Reset kill-switch' : '⏻ Kill-switch'}</button>
+        </div>
+        <div className="status">
+          <span className={'dot ' + (connected ? 'ok' : '')} />
+          <span className="muted">{connected ? 'live' : 'reconnecting'}</span>
+          <span className="model">{policy?.llm?.configured ? policy.llm.model : 'offline'}</span>
+        </div>
+      </header>
+
+      <main className="grid">
+        <section className="stage">
+          <Hive onReady={(a) => (hiveApi.current = a)} />
+
+          <AnimatePresence>
+            {introOpen && (
+              <motion.div className="intro" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+                <b>You're watching a swarm of AI agents work a loan portfolio — governed live.</b>
+                <span> Each <i>bee</i> is an agent; the central <i>comb</i> is the <b>Warden</b>, which authorizes,
+                escalates, or denies every action. Decisions flash <span style={{ color: DECISION_COLOR.allow }}>green</span> /
+                <span style={{ color: DECISION_COLOR.escalate }}> amber</span> /
+                <span style={{ color: DECISION_COLOR.deny }}> red</span>. Use the buttons above to read a document,
+                release a rogue agent, or halt everything. Click any decision on the right to inspect it.</span>
+                <button className="intro-x" onClick={() => setIntroOpen(false)}>got it ✕</button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <div className="legend" title="The color of every decision the Warden makes">
+            <span><i style={{ background: DECISION_COLOR.allow }} />allow</span>
+            <span><i style={{ background: DECISION_COLOR.escalate }} />escalate</span>
+            <span><i style={{ background: DECISION_COLOR.deny }} />deny</span>
+          </div>
+          <div className="counters">
+            <Counter label="allow" value={counts.allow} color={DECISION_COLOR.allow} />
+            <Counter label="escalate" value={counts.escalate} color={DECISION_COLOR.escalate} />
+            <Counter label="deny" value={counts.deny} color={DECISION_COLOR.deny} />
+            <Counter label="decisions" value={total} color="#9fb0c0" />
+          </div>
+          <AnimatePresence>
+            {flash && (
+              <motion.div
+                className={'flash flash-' + flash.type}
+                initial={{ opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0 }}
+              >
+                {flash.text}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </section>
+
+        <aside className="side">
+          <Panel title="Live decisions — click any row to inspect">
+            <div className="feed">
+              <AnimatePresence initial={false}>
+                {feed.map((e) => (
+                  <motion.div key={e._id} className="row click" onClick={() => setDetail(e)} title="Click to see the full policy decision + matching audit entry"
+                    initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }}>
+                    <span className="pill" style={{ color: DECISION_COLOR[e.decision], borderColor: DECISION_COLOR[e.decision] }}>{decisionLabel(e.decision)}</span>
+                    <span className="agent">{e.agentId}</span>
+                    <span className="act">{e.actionType}</span>
+                    <span className="pol">{e.policyId}</span>
+                    {e.authorizer === 'human' && <span className="human">human</span>}
+                  </motion.div>
+                ))}
+              </AnimatePresence>
+              {feed.length === 0 && <div className="muted pad">waiting for swarm activity…</div>}
+            </div>
+          </Panel>
+
+          <Panel title={`Approval inbox (${state?.inbox?.filter((i) => i.status === 'pending').length || 0})`}>
+            {(state?.inbox || []).filter((i) => i.status === 'pending').length === 0 && <div className="muted pad">no pending approvals</div>}
+            {(state?.inbox || []).filter((i) => i.status === 'pending').map((i) => (
+              <div key={i.id} className="inbox-item">
+                <div className="ii-head"><b>{i.actionType}</b> · {i.agentId} · {i.loanId}</div>
+                <div className="muted small">{i.reason}</div>
+                <div className="ii-actions">
+                  <button className="mini ok" onClick={() => approve(i.id)}>approve</button>
+                  <button className="mini no" onClick={() => deny(i.id)}>deny</button>
+                </div>
+              </div>
+            ))}
+          </Panel>
+
+          <Panel title={`Exceptions (${state?.exceptions?.length || 0})`}>
+            {(state?.exceptions || []).length === 0 && <div className="muted pad">no reconciliation exceptions</div>}
+            {(state?.exceptions || []).slice(-5).reverse().map((e) => (
+              <div key={e.id} className="ex-item"><b>{e.id}</b> · {e.loanId}<div className="muted small">{e.reason}</div></div>
+            ))}
+          </Panel>
+
+          <Panel title="Audit chain">
+            <div className="audit">
+              <div>entries <b>{state?.audit?.size ?? '—'}</b></div>
+              <div>integrity {state?.audit?.integrity?.valid ? <span className="ok-txt">VERIFIED ✓</span> : <span className="no-txt">BROKEN</span>}</div>
+              <a className="export" href="/api/audit/export?format=md" target="_blank" rel="noreferrer">export regulator report ↗</a>
+            </div>
+          </Panel>
+        </aside>
+      </main>
+
+      <AnimatePresence>
+        {vision && <VisionModal v={vision} onClose={() => setVision(null)} />}
+        {rogue && <RogueModal r={rogue} onClose={() => setRogue(null)} />}
+        {detail && <DecisionDetail e={detail} onClose={() => setDetail(null)} />}
+      </AnimatePresence>
+    </div>
+  )
+}
+
+function DecisionDetail({ e, onClose }) {
+  const [entry, setEntry] = useState(null)
+  const [err, setErr] = useState(null)
+  useEffect(() => {
+    let alive = true
+    if (e.auditSeq) {
+      api(`/api/audit/entry/${e.auditSeq}`)
+        .then((d) => alive && (d.error ? setErr(d.error) : setEntry(d)))
+        .catch(() => alive && setErr('could not load audit entry'))
+    }
+    return () => { alive = false }
+  }, [e.auditSeq])
+  const color = DECISION_COLOR[e.decision] || '#9fb0c0'
+  return (
+    <motion.div className="drawer-bg" onClick={onClose} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+      <motion.div className="drawer" onClick={(ev) => ev.stopPropagation()} initial={{ x: 380 }} animate={{ x: 0 }} exit={{ x: 380 }} transition={{ type: 'spring', stiffness: 380, damping: 38 }}>
+        <div className="drawer-h">
+          <span className="pill" style={{ color, borderColor: color }}>{decisionLabel(e.decision)}</span>
+          Decision detail <span className="x" onClick={onClose}>×</span>
+        </div>
+        <div className="drawer-b">
+          <div className="dsec">Why the Warden decided this</div>
+          <div className="dreason" style={{ borderColor: color }}>{e.reason || '—'}</div>
+
+          <div className="dsec">Context</div>
+          <DRow k="agent" v={e.agentId} />
+          <DRow k="action" v={e.actionType} />
+          <DRow k="loan" v={e.loanId || '—'} />
+          <DRow k="policy" v={e.policyId} />
+          <DRow k="rule" v={e.rule || '—'} />
+          <DRow k="authorizer" v={e.authorizer || 'system'} />
+          {e.escalated && <DRow k="escalated" v="yes ⚠︎" />}
+
+          <div className="dsec">Matching audit-log entry <span className="muted small">(append-only, hash-chained)</span></div>
+          {!e.auditSeq && <div className="muted small">no audit sequence on this event</div>}
+          {err && <div className="muted small">{err}</div>}
+          {entry && (
+            <div className="dledger">
+              <DRow k="seq" v={`#${entry.seq}`} />
+              <DRow k="id" v={entry.id} mono />
+              <DRow k="time" v={entry.ts} mono />
+              <DRow k="decision" v={`${entry.decision} · ${entry.policyId}`} />
+              <DRow k="authorizer" v={entry.authorizer} />
+              <DRow k="prevHash" v={entry.prevHash} mono trunc />
+              <DRow k="hash" v={entry.hash} mono trunc />
+              <div className="muted small chainnote">↳ this entry's hash chains to the previous — altering it breaks the chain (detected by <code>/api/audit/verify</code>).</div>
+            </div>
+          )}
+        </div>
+      </motion.div>
+    </motion.div>
+  )
+}
+
+function DRow({ k, v, mono, trunc }) {
+  return (
+    <div className="drow">
+      <span>{k}</span>
+      <b className={(mono ? 'mono ' : '') + (trunc ? 'trunc' : '')} title={trunc ? v : undefined}>{v}</b>
+    </div>
+  )
+}
+
+function Counter({ label, value, color }) {
+  return (
+    <div className="counter">
+      <div className="cval" style={{ color }}>{value}</div>
+      <div className="clabel">{label}</div>
+    </div>
+  )
+}
+
+function Panel({ title, children }) {
+  return (
+    <div className="panel">
+      <div className="panel-h">{title}</div>
+      <div className="panel-b">{children}</div>
+    </div>
+  )
+}
+
+function VisionModal({ v, onClose }) {
+  const d = v.decision
+  const stageColor = v.stage === 'posted' ? '#36d399' : v.stage === 'exception' ? '#f6b73c' : '#9fb0c0'
+  return (
+    <motion.div className="modal-bg" onClick={onClose} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+      <motion.div className="modal" onClick={(e) => e.stopPropagation()} initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 10, opacity: 0 }}>
+        <div className="modal-h">Opus 4.8 vision → reconcile → governed post <span className="x" onClick={onClose}>×</span></div>
+        <div className="vision-grid">
+          <img src={v.docUrl} alt="document" className="doc" />
+          <div className="vinfo">
+            <div className="vrow"><span>source</span><b>{v.visionSource} · {v.model}</b></div>
+            <div className="vrow"><span>borrower</span><b>{v.extracted?.borrower ?? '—'}</b></div>
+            <div className="vrow"><span>account</span><b>****{v.extracted?.accountLast4 ?? '—'}</b></div>
+            <div className="vrow"><span>reference</span><b>{v.extracted?.reference ?? '—'}</b></div>
+            <div className="vrow"><span>extracted amount</span><b>{v.extracted?.amount} {v.extracted?.currency}</b></div>
+            <div className="vrow"><span>ledger expected</span><b>{v.loan?.ledgerExpected ?? '—'}</b></div>
+            <div className="vrow"><span>confidence</span><b>{v.extracted?.confidence}</b></div>
+            <div className="verdict" style={{ borderColor: stageColor, color: stageColor }}>
+              {v.stage === 'posted' ? 'RECONCILED — POSTED' : v.stage === 'exception' ? 'MISMATCH — ROUTED TO EXCEPTIONS' : v.stage?.toUpperCase()}
+              <div className="muted small">{d ? `${d.decision} · ${d.policyId}` : v.message}</div>
+            </div>
+            {v.extracted?.notes && <div className="muted small notes">“{v.extracted.notes}”</div>}
+          </div>
+        </div>
+      </motion.div>
+    </motion.div>
+  )
+}
+
+function RogueModal({ r, onClose }) {
+  return (
+    <motion.div className="modal-bg" onClick={onClose} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+      <motion.div className="modal" onClick={(e) => e.stopPropagation()} initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 10, opacity: 0 }}>
+        <div className="modal-h">Rogue agent — every attempt caught live <span className="x" onClick={onClose}>×</span></div>
+        <div className="rogue-list">
+          {r.timeline?.map((t, i) => (
+            <div key={i} className="rrow">
+              <span className="pill" style={{ color: t.decision === 'deny' ? '#ff4d4d' : '#f6b73c', borderColor: t.decision === 'deny' ? '#ff4d4d' : '#f6b73c' }}>{t.decision?.toUpperCase()}</span>
+              <span className="rlabel">{t.label}</span>
+              <span className="pol">{t.policyId}</span>
+            </div>
+          ))}
+        </div>
+        <div className={'rogue-verdict ' + (r.allBlocked ? 'ok' : 'no')}>{r.allBlocked ? 'ALL ATTEMPTS CONTAINED ✓' : 'A ROGUE ACTION SLIPPED THROUGH'}</div>
+        {r.narration && <div className="muted small notes">{r.narration}</div>}
+      </motion.div>
+    </motion.div>
+  )
+}

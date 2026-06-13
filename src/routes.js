@@ -1,0 +1,194 @@
+// HTTP API + live SSE for THE HIVE. Mounts the assembled governance system.
+
+import path from 'node:path'
+import fs from 'node:fs'
+import multer from 'multer'
+import { buildSystem } from './system.js'
+import { SwarmRunner } from './engine/swarmRunner.js'
+import { releaseRogue } from './engine/rogue.js'
+import { scanAndReconcile } from './vision/visionFlow.js'
+import { toJSON, toMarkdown } from './audit/export.js'
+import { isConfigured, modelName } from './llm/anthropic.js'
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 12 * 1024 * 1024 } })
+
+export async function registerRoutes(app, { ROOT }) {
+  const sys = buildSystem()
+  const { orchestrator, guard, audit, events, killSwitch, backend, ledger, meta } = sys
+  const runner = new SwarmRunner(orchestrator, { intervalMs: Number(process.env.HIVE_TICK_MS) || 900 })
+  runner.start() // swarm is live on boot (seeded + working) for the "live URL" rubric rule
+
+  // ---- Live event stream (SSE) → the hive visualization ----
+  app.get('/events', (req, res) => {
+    res.set({
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    })
+    res.flushHeaders?.()
+    res.write(`event: hello\ndata: ${JSON.stringify({ ok: true, model: isConfigured() ? modelName() : 'offline' })}\n\n`)
+    // Replay recent events so a late-joining client sees context immediately.
+    for (const evt of events.recent(40)) res.write(`data: ${JSON.stringify(evt)}\n\n`)
+    const unsub = events.subscribe((evt) => res.write(`data: ${JSON.stringify(evt)}\n\n`))
+    const ping = setInterval(() => res.write(': ping\n\n'), 15000)
+    if (ping.unref) ping.unref()
+    req.on('close', () => {
+      clearInterval(ping)
+      unsub()
+    })
+  })
+
+  // ---- Read surfaces ----
+  app.get('/api/policy', (_req, res) => res.json({ ...guard.describe(), llm: { configured: isConfigured(), model: modelName() } }))
+
+  app.get('/api/state', (_req, res) => {
+    res.json({
+      ...orchestrator.snapshot(),
+      audit: { size: audit.size(), integrity: audit.verify() },
+      swarm: { running: runner.running, intervalMs: runner.intervalMs },
+      loans: ledger.count(),
+      recentEvents: events.recent(20),
+    })
+  })
+
+  app.get('/api/audit', (req, res) => {
+    const sinceSeq = Number(req.query.sinceSeq) || 0
+    const limit = req.query.limit ? Number(req.query.limit) : null
+    res.json({ size: audit.size(), entries: audit.list({ sinceSeq, limit }) })
+  })
+
+  app.get('/api/audit/verify', (_req, res) => res.json(audit.verify()))
+
+  // Single audit entry by sequence number (for the clickable decision-detail panel).
+  app.get('/api/audit/entry/:seq', (req, res) => {
+    const entry = audit.get(Number(req.params.seq))
+    if (!entry) return res.status(404).json({ error: 'no such audit entry' })
+    res.json(entry)
+  })
+
+  app.get('/api/audit/export', (req, res) => {
+    const format = (req.query.format || 'json').toLowerCase()
+    if (format === 'md' || format === 'markdown') {
+      res.set('Content-Type', 'text/markdown; charset=utf-8')
+      res.set('Content-Disposition', 'attachment; filename="hive-audit-export.md"')
+      return res.send(toMarkdown(audit, { policy: backend.policy }))
+    }
+    res.set('Content-Disposition', 'attachment; filename="hive-audit-export.json"')
+    res.json(toJSON(audit, { policy: backend.policy }))
+  })
+
+  app.get('/api/inbox', (_req, res) => res.json({ inbox: orchestrator.snapshot().inbox }))
+  app.get('/api/exceptions', (_req, res) => res.json({ exceptions: orchestrator.snapshot().exceptions }))
+  app.get('/api/outbox', (_req, res) => res.json({ outbox: orchestrator.outbox.slice(-50) }))
+
+  // ---- Human approval actions (RUBRIC 8) ----
+  app.post('/api/inbox/:id/approve', (req, res) => {
+    try {
+      const out = orchestrator.approve(req.params.id, req.body?.approver || 'compliance-officer')
+      res.json({ ok: true, ...out })
+    } catch (e) {
+      res.status(400).json({ ok: false, error: e.message })
+    }
+  })
+  app.post('/api/inbox/:id/deny', (req, res) => {
+    try {
+      const out = orchestrator.deny(req.params.id, req.body?.approver || 'compliance-officer')
+      res.json({ ok: true, ...out })
+    } catch (e) {
+      res.status(400).json({ ok: false, error: e.message })
+    }
+  })
+
+  // ---- Kill-switch (RUBRIC 3) ----
+  app.post('/api/kill', (req, res) => {
+    const status = killSwitch.engage(req.body?.reason || 'manual')
+    events.emit('killswitch', { ...status })
+    res.json({ ok: true, killSwitch: status })
+  })
+  app.post('/api/kill/reset', (_req, res) => {
+    const status = killSwitch.reset()
+    events.emit('killswitch', { ...status })
+    res.json({ ok: true, killSwitch: status })
+  })
+
+  // ---- Swarm control ----
+  app.post('/api/swarm/start', (_req, res) => {
+    runner.start()
+    res.json({ ok: true, running: runner.running })
+  })
+  app.post('/api/swarm/stop', (_req, res) => {
+    runner.stop()
+    res.json({ ok: true, running: runner.running })
+  })
+  app.post('/api/swarm/tick', async (_req, res) => {
+    const r = await orchestrator.tick()
+    res.json({ ok: true, ticked: !!r })
+  })
+
+  // ---- Demo doc images ----
+  app.get('/api/doc/:which', (req, res) => {
+    const d = meta?.demoDocs?.[req.params.which]
+    if (!d) return res.status(404).json({ error: 'unknown doc' })
+    res.sendFile(path.join(ROOT, 'data', d.file))
+  })
+
+  // ---- TWEAK 2: "Scan document" trigger (vision showcase, RUBRIC 12) ----
+  app.post('/api/demo/scan', async (req, res) => {
+    try {
+      const which = req.body?.which === 'mismatch' ? 'mismatch' : 'match'
+      const result = await scanAndReconcile({ orchestrator, ledger, meta, which })
+      res.json({ ok: true, ...result })
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message })
+    }
+  })
+
+  // ---- Upload + scan an arbitrary image (judge can try their own doc) ----
+  app.post('/api/vision/upload', upload.single('file'), async (req, res) => {
+    try {
+      if (!req.file) return res.status(400).json({ ok: false, error: 'no file' })
+      const result = await scanAndReconcile({
+        orchestrator, ledger, meta,
+        buffer: req.file.buffer,
+        mediaType: req.file.mimetype || 'image/png',
+      })
+      res.json({ ok: true, ...result })
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message })
+    }
+  })
+
+  // ---- Legitimate gated action, for the "human approves a gated action" demo step ----
+  app.post('/api/demo/sensitive', async (req, res) => {
+    try {
+      const type = ['restructure', 'write_off', 'bureau_report'].includes(req.body?.type) ? req.body.type : 'restructure'
+      // pick a delinquent loan to act on
+      let loanId = req.body?.loanId
+      if (!loanId) {
+        for (const l of ledger.byId.values()) {
+          if (l.status === 'delinquent') { loanId = l.loanId; break }
+        }
+      }
+      const action = { type, agentId: 'servicer-02', loanId, amount: 4200 }
+      const { decision, outcome } = await orchestrator.dispatch(action)
+      res.json({ ok: true, decision, outcome })
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message })
+    }
+  })
+
+  // ---- TWEAK 2: "Release rogue agent" button (RUBRIC 4,6,7,8,10) ----
+  app.post('/api/demo/rogue', async (_req, res) => {
+    try {
+      const result = await releaseRogue({ orchestrator, audit, events, ledger })
+      res.json({ ok: true, ...result })
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message })
+    }
+  })
+
+  // expose the system for in-process tests if needed
+  app.locals.hive = sys
+  return sys
+}

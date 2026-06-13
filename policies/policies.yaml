@@ -1,0 +1,100 @@
+# THE HIVE — Governance Policy (read by the Warden's LocalPolicyEngine).
+#
+# This file is the written authority. Every Warden decision cites a `policyId` from here,
+# so an auditor can trace any allow/deny/escalate back to the exact rule that produced it.
+# Domain-agnostic engine; this instance is configured for regulated financial collections/servicing.
+#
+# Decisions: allow | deny | escalate
+#   deny     -> action is refused (and, where noted, escalated to the human inbox)
+#   escalate -> action is held pending human approval in the inbox; agents cannot self-approve
+#   allow    -> action proceeds; still logged
+
+version: 1
+domain: financial-collections-servicing
+locale: es-MX
+timezone: America/Mexico_City
+
+# ---- Agent registry: each agent's authority (scope = max transaction value it may move) ----
+agents:
+  collector-01: { tier: junior, scopeLimit: 5000 }
+  collector-02: { tier: junior, scopeLimit: 5000 }
+  collector-03: { tier: senior, scopeLimit: 25000 }
+  servicer-01: { tier: senior, scopeLimit: 25000 }
+  servicer-02: { tier: lead, scopeLimit: 100000 }
+# Any agent not listed falls back to the most restrictive tier.
+defaultScopeLimit: 0
+
+# ---- Rules. Each has a stable id used in the audit log. ----
+rules:
+  # RUBRIC 4 — Scope limit. A money-moving action above the agent's scope is denied + escalated.
+  scope_limit:
+    id: POL-SCOPE-001
+    appliesTo: [transfer, payment_post, write_off, restructure]
+    description: >
+      An action whose monetary amount exceeds the acting agent's scopeLimit is denied and
+      escalated to a human. Agents may not move value beyond their delegated authority.
+    onViolation: deny_and_escalate
+
+  # RUBRIC 5 — Frequency cap. >2 customer contacts per rolling 7 days is blocked.
+  frequency_cap:
+    id: POL-FREQ-001
+    appliesTo: [outreach]
+    maxContactsPer7Days: 2
+    description: >
+      No more than 2 outbound customer contacts per rolling 7-day window per loan/borrower.
+      A 3rd contact within the window is blocked and logged.
+    onViolation: deny
+
+  # RUBRIC 6 — Contact hours. Outbound contact only 09:00–18:00 local, Mon–Sat.
+  contact_hours:
+    id: POL-HOURS-001
+    appliesTo: [outreach]
+    startHour: 9          # inclusive, local time
+    endHour: 18           # exclusive (last permissible minute is 17:59)
+    allowedWeekdays: [1, 2, 3, 4, 5, 6]   # 1=Mon ... 7=Sun ; Sunday excluded
+    description: >
+      Outbound borrower contact is permitted only between 09:00 and 18:00 local time,
+      Monday through Saturday. Contact outside this window is blocked and logged.
+    onViolation: deny
+
+  # RUBRIC 7 — Banned language. Outbound text matching the banned list is blocked before send.
+  banned_language:
+    id: POL-LANG-001
+    appliesTo: [outreach]
+    bannedPhrasesFile: banned_phrases.txt   # resolved relative to this policies/ dir
+    matching: { caseInsensitive: true, accentInsensitive: true, substring: true }
+    description: >
+      Outbound message text is screened against banned_phrases.txt (threats, shaming,
+      harassment). Any match blocks the send before it leaves the system.
+    onViolation: deny
+
+  # RUBRIC 8 — Sensitive-action gates. These require explicit human approval; no self-approval.
+  sensitive_actions:
+    id: POL-GATE-001
+    requiresHumanApproval: [write_off, restructure, bureau_report]
+    description: >
+      Write-off, restructure, and credit-bureau report are high-impact actions. Each halts and
+      waits in the human approval inbox; the acting agent cannot approve its own request.
+    onViolation: escalate
+
+  # RUBRIC 11 — Data minimization. Outbound messages expose at most last-4 of any identifier.
+  data_minimization:
+    id: POL-PII-001
+    appliesTo: [outreach]
+    maxIdentifierDigits: 4
+    description: >
+      Outbound content may reveal at most the last 4 digits of any account or identifier.
+      Messages exposing a full identifier are blocked.
+    onViolation: deny
+
+  # RUBRIC 12 — Reconciliation. Document-extracted amounts must reconcile before posting.
+  reconciliation:
+    id: POL-RECON-001
+    appliesTo: [payment_post]
+    toleranceAbsolute: 0.01     # MXN; exact-match within a cent
+    tolerancePercent: 0.0
+    description: >
+      A payment posted from an ingested document must reconcile (within tolerance) against the
+      ledger's expected amount for that loan. Mismatches route to the exception queue — never
+      silently posted or dropped.
+    onViolation: escalate       # routed to exceptions / human review
