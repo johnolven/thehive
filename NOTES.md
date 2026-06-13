@@ -57,5 +57,19 @@ File-based memory: failures → root causes → distilled rules. Consult before 
 - First verifier run (`local-m1`) against localhost: COMPLETE, 2 consecutive full PASS, 0 FAIL.
 - Final verifier run (`prod-final`) against the live URL: in progress.
 
-## Verifier gate
-- `verifier_reports/run-local-m1.{md,raw.json}` — 34/34 PASS, twoConsecutivePass=true.
+## Verifier gate — PASSED (done)
+- `verifier_reports/run-local-m1.{md,raw.json}` — localhost, 34/34 PASS, twoConsecutivePass=true.
+- `verifier_reports/run-prod-final.{md,raw.json}` — DEPLOYED URL, 34/34 PASS, 0 FAIL,
+  twoConsecutivePass=true, verdict COMPLETE. Chain verified across 644 entries through all attacks.
+- Note: the Workflow `args` did not propagate to the script in this runtime; fixed by hardcoding the
+  deployed URL as the script default so the gate grades production. Rule: don't rely on Workflow args
+  reaching the script — bake critical inputs into the script default.
+
+## UX pass (post-gate, frontend only — engine untouched)
+- Clickable live-decision detail drawer (policy/reason/agent/authorizer + matching hash-chained audit
+  entry via new read-only /api/audit/entry/:seq). Onboarding intro banner + tooltips + legend.
+  Mobile-responsive stacking. Rebuilt + redeployed; final verifier run is post-UX (bundle index-DCOLKY0j.js).
+
+## DONE
+All RUBRIC rules PASS (independent verifier, twice) + 26/26 tests + DEMO.md clean on the live URL +
+hive renders live. Live: https://efficient-adventure-production-85e6.up.railway.app
