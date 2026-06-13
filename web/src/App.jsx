@@ -17,7 +17,14 @@ function decisionLabel(d) {
 export default function App() {
   const hiveApi = useRef(null)
   const hive3dApi = useRef(null) // populated by the 3D tab while it's mounted; null otherwise
-  const [view, setView] = useState('2d') // '2d' (primary) | '3d' (bonus)
+  // '2d' (primary) | '3d' (bonus). Optional ?view=3d deep-link for demos; defaults to 2d.
+  const [view, setView] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('view') === '3d' ? '3d' : '2d'
+    } catch {
+      return '2d'
+    }
+  })
   const [feed, setFeed] = useState([])
   const [counts, setCounts] = useState({ allow: 0, deny: 0, escalate: 0 })
   const [flash, setFlash] = useState(null) // {type, text}
