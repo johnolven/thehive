@@ -124,6 +124,29 @@ export class Orchestrator {
     return { item, auditSeq: logged.seq }
   }
 
+  // ---- Appeals: route an OVERTURNED appeal to the human approval inbox (RUBRIC 8 preserved). ----
+  // The Orchestrator stays the sole executor; this only QUEUES the original action — a human must
+  // still approve() for any effect to run. An appeal can never auto-grant.
+  enqueueAppealReview(action, { policyId, reason, ts } = {}) {
+    const item = {
+      id: `AP-${this.inbox.length + 1}`,
+      action,
+      policyId: policyId ?? null,
+      reason: reason || 'overturned on appeal → human review',
+      status: 'pending',
+      createdAt: ts || new Date().toISOString(),
+      fromAppeal: true,
+    }
+    this.inbox.push(item)
+    if (this.events) {
+      this.events.emit('approval', {
+        id: item.id, agentId: action.agentId, actionType: action.type, loanId: action.loanId,
+        status: 'pending', fromAppeal: true,
+      })
+    }
+    return item
+  }
+
   // ---- Effects. PRIVATE. Only reachable via dispatch()(allow) or approve(). ----
   #makeExecutor() {
     return (action, authorizer) => {

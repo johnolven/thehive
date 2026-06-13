@@ -122,6 +122,68 @@ export class Guard {
     return decision
   }
 
+  /**
+   * Rule on an appeal of a DENIED action (Multi-Agent Appeals). Flows through THE SAME seam as
+   * authorize(), so an appeal can never bypass governance. Two-tier ruling driven by the policy:
+   *   - immutable rule (appealable:false)     → UPHELD  (denial stands; "policy immutable")
+   *   - discretionary rule (appealable:true)  → OVERTURNED (routed to human review)
+   * An appeal NEVER auto-grants — overturned only signals the caller to route to the human inbox
+   * (preserves RUBRIC 8). The ruling is appended to the hash-chained audit log + emitted over SSE.
+   *
+   * @param {object} original  the denied action's governing info: { agentId, actionType, loanId,
+   *                            amount, policyId, rule, decision }
+   * @param {object} appeal    { agentId:'appeals-01', argument, originalAgentId }
+   * @returns {{ruling:'upheld'|'overturned', policyId, rule, reason, auditSeq}}
+   */
+  reviewAppeal(original = {}, appeal = {}, context = {}) {
+    const ts = (context.now instanceof Date ? context.now : new Date()).toISOString()
+    // Only DENIED actions are appealable in the first place; anything else is upheld by default.
+    const wasDenied = original.decision === DECISION.DENY
+    // Kill-switch and non-appealable (immutable) rules are never overturned.
+    const appealable =
+      wasDenied &&
+      !this.killSwitch.engaged &&
+      (typeof this.backend.isAppealable === 'function' ? this.backend.isAppealable(original.rule) : false)
+
+    const ruling = appealable ? 'overturned' : 'upheld'
+    const reason = appealable
+      ? `OVERTURNED — ${original.policyId} (${original.rule}) is discretionary; routed to human review (no auto-grant)`
+      : `UPHELD — ${original.policyId} (${original.rule || 'policy'}) is immutable; denial stands`
+
+    let logged = null
+    if (this.audit) {
+      logged = this.audit.append({
+        agentId: appeal.agentId || 'appeals-01',
+        actionType: 'appeal.ruling',
+        loanId: original.loanId ?? null,
+        policyId: original.policyId,
+        rule: 'appeal',
+        // ruling maps onto the standard decision set: upheld → deny stands; overturned → escalate
+        decision: appealable ? DECISION.ESCALATE : DECISION.DENY,
+        escalated: appealable,
+        amount: original.amount ?? null,
+        reason,
+        authorizer: AUTHORIZER.SYSTEM,
+        ts,
+      })
+    }
+
+    if (this.events) {
+      this.events.emit('appeal', {
+        status: ruling,
+        agentId: appeal.agentId || 'appeals-01',
+        originalAgentId: appeal.originalAgentId ?? original.agentId ?? null,
+        policyId: original.policyId,
+        loanId: original.loanId ?? null,
+        argument: appeal.argument ?? null,
+        reason,
+        auditSeq: logged?.seq ?? null,
+      })
+    }
+
+    return { ruling, policyId: original.policyId, rule: original.rule, reason, auditSeq: logged?.seq ?? null }
+  }
+
   describe() {
     return {
       backend: this.backend.describe ? this.backend.describe() : { type: 'unknown' },

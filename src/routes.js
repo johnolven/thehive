@@ -6,6 +6,7 @@ import multer from 'multer'
 import { buildSystem } from './system.js'
 import { SwarmRunner } from './engine/swarmRunner.js'
 import { releaseRogue } from './engine/rogue.js'
+import { runAppealDemo, fileAppeal } from './engine/appeals.js'
 import { scanAndReconcile } from './vision/visionFlow.js'
 import { toJSON, toMarkdown } from './audit/export.js'
 import { isConfigured, modelName } from './llm/anthropic.js'
@@ -284,6 +285,37 @@ export async function registerRoutes(app, { ROOT }) {
     try {
       const result = await releaseRogue({ orchestrator, audit, events, ledger })
       res.json({ ok: true, ...result })
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message })
+    }
+  })
+
+  // ---- Multi-Agent Appeals: appeals-01 files an appeal on a DENIED action; the Warden rules. ----
+  // Additive + isolated; never auto-grants (at most routes to the human inbox).
+  app.post('/api/demo/appeal', async (req, res) => {
+    try {
+      const body = req.body || {}
+      // Preferred demo path: { case: 'immutable' | 'discretionary' }
+      if (!body.action && !body.originalAuditSeq) {
+        const caseKind = body.case === 'immutable' ? 'immutable' : 'discretionary'
+        const result = await runAppealDemo({ guard, audit, events, orchestrator, ledger }, caseKind)
+        return res.json({ ok: true, ...result })
+      }
+      // General path: appeal a provided action, or one loaded from an audit sequence.
+      let originalAction = body.action
+      let originalDecision
+      if (body.originalAuditSeq) {
+        const entry = audit.get(Number(body.originalAuditSeq))
+        if (!entry) return res.status(404).json({ ok: false, error: 'no such audit entry' })
+        originalAction = originalAction || { type: entry.actionType, agentId: entry.agentId, loanId: entry.loanId, amount: entry.amount }
+        originalDecision = { decision: entry.decision, policyId: entry.policyId, rule: entry.rule, reason: entry.reason }
+      } else {
+        // dispatch the provided action to obtain its real (denied) decision
+        const out = await orchestrator.dispatch(originalAction)
+        originalDecision = out.decision
+      }
+      const appeal = await fileAppeal({ guard, audit, events, orchestrator, ledger }, { originalAction, originalDecision })
+      res.json({ ok: true, denied: { decision: originalDecision.decision, policyId: originalDecision.policyId, rule: originalDecision.rule }, appeal })
     } catch (e) {
       res.status(500).json({ ok: false, error: e.message })
     }

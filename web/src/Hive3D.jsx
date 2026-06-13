@@ -15,10 +15,12 @@ const COLORS = {
   deny: 0xff4d4d,
   comb: 0xf6b73c,
   neutral: 0xdfe7ef, // inbound, pre-decision (undecided action en route to the Warden)
+  appeal: 0xa76eff, // appeals-01 — governed negotiation (violet)
 }
-const AGENTS = ['collector-01', 'collector-02', 'collector-03', 'servicer-01', 'servicer-02', 'rogue']
+const AGENTS = ['collector-01', 'collector-02', 'collector-03', 'servicer-01', 'servicer-02', 'rogue', 'appeals']
 const RING = 7
 const CENTER = new THREE.Vector3(0, 1.2, 0) // the Warden core centroid — beams anchor here exactly
+const INBOX = new THREE.Vector3(RING * 0.55, 1.2, -RING * 0.55) // human-review inbox (overturn target)
 const MAX_BEAMS = 96
 
 function stationPos(id) {
@@ -30,7 +32,7 @@ function stationPos(id) {
 
 // Shared mutable FX channel between Beams (writes) and the Warden core (reads).
 function makeFx() {
-  return { pulse: 0, surge: 0, color: new THREE.Color(COLORS.comb) }
+  return { pulse: 0, surge: 0, deliberate: 0, color: new THREE.Color(COLORS.comb) }
 }
 
 function Warden({ fx }) {
@@ -38,20 +40,26 @@ function Warden({ fx }) {
   const ringA = useRef()
   const ringB = useRef()
   const baseColor = useMemo(() => new THREE.Color(COLORS.comb), [])
+  const amber = useMemo(() => new THREE.Color(COLORS.escalate), [])
   useFrame((_, dt) => {
     fx.pulse = Math.max(0, fx.pulse - dt * 2.0)
     fx.surge = Math.max(0, fx.surge - dt * 0.6)
+    fx.deliberate = Math.max(0, fx.deliberate - dt)
     const t = (typeof performance !== 'undefined' ? performance.now() : 0) / 1000
     if (core.current) {
-      const s = 1 + 0.06 * Math.sin(t * 1.6) + fx.pulse * 0.5 + fx.surge * 0.4
+      const delib = fx.deliberate > 0.01 ? (0.5 + 0.5 * Math.sin(t * 9)) : 0
+      const s = 1 + 0.06 * Math.sin(t * 1.6) + fx.pulse * 0.5 + fx.surge * 0.4 + delib * 0.15
       core.current.scale.setScalar(s)
       core.current.rotation.y += dt * 0.4
       core.current.rotation.x += dt * 0.15
       const m = core.current.material
-      // blend toward the last decision color on a pulse, red on a rogue surge
-      const target = fx.surge > 0.01 ? new THREE.Color(COLORS.deny) : (fx.pulse > 0.01 ? fx.color : baseColor)
+      // blend toward the last decision color on a pulse, red on a rogue surge, amber while deliberating
+      const target = fx.surge > 0.01 ? new THREE.Color(COLORS.deny)
+        : fx.pulse > 0.01 ? fx.color
+        : delib > 0 ? amber
+        : baseColor
       m.emissive.lerp(target, 0.2)
-      m.emissiveIntensity = 1.3 + fx.pulse * 2.2 + fx.surge * 2.5
+      m.emissiveIntensity = 1.3 + fx.pulse * 2.2 + fx.surge * 2.5 + delib * 1.4
     }
     if (ringA.current) ringA.current.rotation.z += dt * 0.6
     if (ringB.current) {
@@ -84,17 +92,25 @@ function Stations() {
       {AGENTS.map((id) => {
         const p = stationPos(id)
         const rogue = id === 'rogue'
+        const appeals = id === 'appeals'
+        const body = rogue ? 0x3a1414 : appeals ? 0x241a3a : 0x1c2734
+        const emis = rogue ? 0xff3b3b : appeals ? COLORS.appeal : 0x2a3a4a
         return (
           <group key={id} position={p}>
             <mesh>
               <octahedronGeometry args={[0.42, 0]} />
-              <meshStandardMaterial color={rogue ? 0x3a1414 : 0x1c2734} emissive={rogue ? 0xff3b3b : 0x2a3a4a} emissiveIntensity={rogue ? 0.8 : 0.3} metalness={0.4} roughness={0.5} />
+              <meshStandardMaterial color={body} emissive={emis} emissiveIntensity={rogue ? 0.8 : appeals ? 0.7 : 0.3} metalness={0.4} roughness={0.5} />
             </mesh>
             {/* filament to the Warden */}
             <Filament from={p} />
           </group>
         )
       })}
+      {/* human-review inbox marker (target for OVERTURNED appeals) */}
+      <mesh position={INBOX}>
+        <boxGeometry args={[0.7, 0.5, 0.7]} />
+        <meshStandardMaterial color={0x14233a} emissive={0x2a4a7a} emissiveIntensity={0.5} metalness={0.3} roughness={0.6} />
+      </mesh>
     </group>
   )
 }
@@ -124,6 +140,7 @@ const COMET = 0.34 // comet length as a fraction of the agent→Warden channel
 function Beams({ apiRef, fx }) {
   const beams = useRef(Array.from({ length: MAX_BEAMS }, () => ({ active: false, from: new THREE.Vector3() })))
   const cursor = useRef(0)
+  const appealQueue = useRef([]) // indices of in-flight appeal beams awaiting a ruling (FIFO)
   const posAttr = useMemo(() => new THREE.BufferAttribute(new Float32Array(MAX_BEAMS * 2 * 3), 3), [])
   const colAttr = useMemo(() => new THREE.BufferAttribute(new Float32Array(MAX_BEAMS * 2 * 3), 3), [])
   const geo = useMemo(() => {
@@ -150,6 +167,7 @@ function Beams({ apiRef, fx }) {
       cursor.current = (idx + 1) % MAX_BEAMS
       const b = beams.current[idx]
       b.active = true
+      b.appeal = false // recycled slot may have held an appeal beam — reset
       b.t = 0
       b.dur = rogue ? 1.7 : 1.25
       b.decision = decision
@@ -158,7 +176,37 @@ function Beams({ apiRef, fx }) {
       b.dieT = 0
       b.from.copy(stationPos(rogue ? 'rogue' : evt.agentId))
     }
-    apiRef.current = { decision: spawn, rogueSurge: () => { fx.surge = 1 } }
+    const freeSlot = () => {
+      for (let k = 0; k < MAX_BEAMS; k++) {
+        const i = (cursor.current + k) % MAX_BEAMS
+        if (!beams.current[i].active) return i
+      }
+      return cursor.current % MAX_BEAMS
+    }
+    const spawnAppeal = () => {
+      const idx = freeSlot()
+      cursor.current = (idx + 1) % MAX_BEAMS
+      const b = beams.current[idx]
+      b.active = true; b.appeal = true; b.t = 0; b.inDur = 0.95
+      b.arrived = false; b.status = null; b.dieT = 0; b.outT = 0
+      b.from.copy(stationPos('appeals'))
+      appealQueue.current.push(idx)
+    }
+    // Multi-Agent Appeals — mirrors decision(); evt.status is the REAL Warden ruling.
+    const appeal = (evt) => {
+      if (evt?.status === 'filed') {
+        spawnAppeal()
+        fx.deliberate = 1.6
+      } else if (evt?.status === 'upheld' || evt?.status === 'overturned') {
+        const idx = appealQueue.current.shift()
+        const b = idx != null ? beams.current[idx] : null
+        if (b && b.active && b.appeal && !b.status) { b.status = evt.status; b.arrived = true }
+        fx.deliberate = 0
+        fx.pulse = 1
+        fx.color.setHex(evt.status === 'upheld' ? COLORS.deny : COLORS.escalate)
+      }
+    }
+    apiRef.current = { decision: spawn, rogueSurge: () => { fx.surge = 1 }, appeal }
     return () => {
       // isolation: clear the ref on unmount so the SSE handler never calls a disposed scene.
       if (apiRef.current && apiRef.current.decision === spawn) apiRef.current = null
@@ -182,6 +230,42 @@ function Beams({ apiRef, fx }) {
       const b = beams.current[i]
       const o = i * 6
       if (!b.active) { hide(o); continue }
+
+      // ---- appeal beams (violet): filed → deliberate (hold) → ruling ----
+      if (b.appeal) {
+        b.t += dt
+        if (!b.status && !b.arrived) {
+          // inbound: agent (appeals-01) → Warden centroid
+          const u = Math.min(1, b.t / b.inDur)
+          tip.lerpVectors(b.from, CENTER, u)
+          tail.lerpVectors(b.from, CENTER, Math.max(0, u - COMET))
+          write(o, COLORS.appeal, 0.6 + 0.4 * u)
+          if (u >= 1) { b.arrived = true; b.t = 0 }
+        } else if (!b.status) {
+          // holding at the centroid while the Warden deliberates
+          tip.copy(CENTER)
+          tail.lerpVectors(CENTER, b.from, COMET * 0.5)
+          write(o, COLORS.appeal, 0.55 + 0.35 * Math.sin(b.t * 9))
+        } else if (b.status === 'upheld') {
+          // upheld → dissipate at the centroid (denial stands; policy immutable)
+          b.dieT += dt
+          const q = Math.min(1, b.dieT / 0.6)
+          tip.copy(CENTER)
+          tail.lerpVectors(CENTER, b.from, (1 - q) * COMET)
+          write(o, COLORS.deny, 1 - q)
+          if (b.dieT > 0.6) { b.active = false; b.appeal = false; hide(o) }
+        } else {
+          // overturned → travel from the centroid out to the human-review inbox (amber)
+          b.outT += dt
+          const uo = Math.min(1, b.outT / 0.9)
+          tip.lerpVectors(CENTER, INBOX, uo)
+          tail.lerpVectors(CENTER, INBOX, Math.max(0, uo - COMET))
+          write(o, COLORS.escalate, 1)
+          if (b.outT > 1.1) { b.active = false; b.appeal = false; hide(o) }
+        }
+        continue
+      }
+
       b.t += dt
       const p = b.t / b.dur
       if (p < 0.5) {

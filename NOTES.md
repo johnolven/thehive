@@ -105,6 +105,27 @@ hive renders live. Live: https://efficient-adventure-production-85e6.up.railway.
   `HIVE_NO_OVERLAY=1`; the engine skips overlay load under that flag. Rule: runtime-persisted state
   must be opt-out in tests; never let a server-written file change test outcomes.
 
+## Multi-Agent Appeals (governed negotiation) — additive, isolated
+- When the Warden DENIES, `appeals-01` (scopeLimit 0, never executes) files an appeal: Opus 4.8
+  drafts an argument from MASKED loan context; the Warden rules through the SAME seam
+  (`guard.reviewAppeal`). Two-tier via `appealable:` in policies.yaml:
+  - IMMUTABLE (scope/banned/data-min/hours/recon) → auto-reject → **UPHELD · POLICY IMMUTABLE**.
+  - DISCRETIONARY (frequency/sensitive) → **OVERTURNED → routed to human inbox** (never auto-grants;
+    a human still approves — RUBRIC 8 preserved).
+- Audit: two new hash-chained kinds `appeal.filed` (argument) + `appeal.ruling` (verdict, written by
+  the Guard). decision maps to escalate(filed/overturned)/deny(upheld) so it stays in the standard set;
+  chain still verify()s. SSE: `appeal` {status: filed|upheld|overturned, argument, policyId, ...}.
+- Files: `src/engine/appeals.js` (draftArgument/fileAppeal/runAppealDemo), `guard.reviewAppeal`,
+  `engine.isAppealable`, `orchestrator.enqueueAppealReview`, `POST /api/demo/appeal {case|action|seq}`.
+  Offline (HIVE_OFFLINE=1): canned argument per case. Engine runs end-to-end without appeals.
+- Viz (additive, 2D + 3D): violet appeals-01 station + INBOX marker; `hive.appeal(evt)` mirrors
+  `decision(evt)`, wired null-safe (`api?.appeal?.(evt)`). filed → violet bee + deliberation amber
+  pulse + argument caption; UPHELD → red flash, bee dies at comb; OVERTURNED → amber flash, bee → INBOX.
+  Verified live via CDP: 3D shows the amber overturn beam to the inbox + "OVERTURNED → HUMAN REVIEW".
+- Tests: 32 → 35 (appeals: immutable→upheld/no-effect, discretionary→overturned→human, seam never
+  auto-grants). All green. Demo loans for the two cases are DISTINCT so a seeded frequency loan never
+  pre-empts the banned-language (immutable) case.
+
 ## Working mode (current)
 - LOCAL ONLY. Do not push/deploy until the user says "push now" (push auto-deploys via Railway).
   Local commits are allowed. Working against http://localhost:8080.

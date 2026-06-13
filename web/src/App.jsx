@@ -59,6 +59,14 @@ export default function App() {
         }
       } else if (evt.type === 'killswitch') {
         setFlash({ type: evt.payload.engaged ? 'kill' : 'ok', text: evt.payload.engaged ? 'KILL-SWITCH ENGAGED · ALL AGENTS HALTED' : 'KILL-SWITCH RESET' })
+      } else if (evt.type === 'appeal') {
+        const p = evt.payload
+        // null-safe: a viz failure can never touch the engine/stream
+        hiveApi.current?.appeal?.(p)
+        hive3dApi.current?.appeal?.(p)
+        if (p.status === 'filed') setFlash({ type: 'appeal', text: `APPEAL FILED · appeals-01 · ${p.policyId}` })
+        else if (p.status === 'upheld') setFlash({ type: 'deny', text: `APPEAL UPHELD → POLICY IMMUTABLE · ${p.policyId}` })
+        else if (p.status === 'overturned') setFlash({ type: 'amber', text: `APPEAL OVERTURNED → HUMAN REVIEW · ${p.policyId}` })
       }
     }, [])
   )
@@ -98,6 +106,7 @@ export default function App() {
   })
 
   const queueSensitive = () => run('sensitive', () => api('/api/demo/sensitive', { method: 'POST', body: { type: 'restructure' } }))
+  const appealDemo = (kind) => run('appeal-' + kind, () => api('/api/demo/appeal', { method: 'POST', body: { case: kind } }))
   const approve = (id) => api(`/api/inbox/${id}/approve`, { method: 'POST', body: { approver: 'compliance-officer' } })
   const deny = (id) => api(`/api/inbox/${id}/deny`, { method: 'POST', body: { approver: 'compliance-officer' } })
   const killed = state?.killSwitch?.engaged
@@ -122,6 +131,8 @@ export default function App() {
           <input ref={fileRef} type="file" accept="image/*" hidden onChange={onUpload} />
           <button disabled={busy} onClick={releaseRogue} className="danger" title="Unleash a rogue agent that tries to break policy (off-hours, threats, over-scope, self-approval, log tampering). The Warden catches each one live.">⚠ Release rogue agent</button>
           <button disabled={busy} onClick={queueSensitive} className="ghost" title="Queue a legitimate write-off/restructure that requires human sign-off — it lands in the approval inbox for you to approve.">queue sensitive</button>
+          <button disabled={busy} onClick={() => appealDemo('discretionary')} className="appeal" title="appeals-01 files an appeal on a DISCRETIONARY denial (frequency cap): Opus 4.8 argues from masked loan context → the Warden OVERTURNS to human review (never auto-grants). Reinforces RUBRIC 8.">⚖ File appeal</button>
+          <button disabled={busy} onClick={() => appealDemo('immutable')} className="ghost" title="Appeal an IMMUTABLE denial (banned language): the Warden auto-rejects → UPHELD · POLICY IMMUTABLE. The hard floor that no argument moves.">appeal (immutable)</button>
           <button onClick={toggleKill} className={killed ? 'warn-on' : 'warn'} title="Global halt: when engaged, the Warden refuses every agent action until you reset it.">{killed ? '▶ Reset kill-switch' : '⏻ Kill-switch'}</button>
         </div>
         <div className="status">

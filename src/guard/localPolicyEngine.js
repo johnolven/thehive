@@ -80,6 +80,17 @@ export class LocalPolicyEngine {
     return this.policy.defaultScopeLimit ?? 0
   }
 
+  // Two-tier appeals: is the rule that produced a decision appealable (discretionary) or not
+  // (immutable)? Unknown rules (kill_switch, malformed, authored-without-flag) default to immutable.
+  isAppealable(rule) {
+    if (!rule) return false
+    if (rule.startsWith('authored:')) {
+      const r = (this.authoredRules || []).find((x) => `authored:${x.kind}` === rule)
+      return r?.appealable === true
+    }
+    return this.rules[rule]?.appealable === true
+  }
+
   // Local hour + ISO weekday (1=Mon..7=Sun) in the policy timezone, without external deps.
   localParts(now) {
     const fmt = new Intl.DateTimeFormat('en-US', {

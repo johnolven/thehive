@@ -19,6 +19,8 @@ const COLORS = {
   stationEdge: 0x3f5468,
   text: 0xcdd6e0,
   rogue: 0xff3b3b,
+  appeal: 0xa76eff, // appeals-01 — governed negotiation (violet)
+  appealEdge: 0x6d4aa6,
 }
 
 const AGENTS = ['collector-01', 'collector-02', 'collector-03', 'servicer-01', 'servicer-02']
@@ -42,6 +44,10 @@ export default function Hive({ onReady }) {
   const S = useRef({
     bees: [],
     flashes: [],
+    appeals: [], // in-flight appeal "bees" (violet)
+    caption: null, // { text, color, t } shown at the comb during an appeal
+    deliberate: 0, // seconds of sustained amber comb pulse while the Warden deliberates
+    inboxMarker: { x: 0, y: 0 },
     stations: new Map(),
     comb: { x: 0, y: 0, r: 70 },
     combPulse: 0,
@@ -62,17 +68,20 @@ export default function Hive({ onReady }) {
       st.comb = { x: w / 2, y: h / 2, r: Math.max(46, Math.min(w, h) * 0.085) }
       const ring = Math.min(w, h) * 0.36
       st.stations.clear()
-      // five agents along the lower arc + rogue slot at top
-      const all = [...AGENTS, 'rogue']
+      // five agents + rogue slot + the violet appeals-01 station
+      const all = [...AGENTS, 'rogue', 'appeals']
       all.forEach((id, i) => {
         const ang = (-Math.PI / 2) + (i / all.length) * Math.PI * 2
         st.stations.set(id, {
           x: st.comb.x + Math.cos(ang) * ring,
           y: st.comb.y + Math.sin(ang) * ring,
-          label: id,
+          label: id === 'appeals' ? 'appeals-01' : id,
           rogue: id === 'rogue',
+          appeals: id === 'appeals',
         })
       })
+      // human-review inbox marker (where OVERTURNED appeals are routed)
+      st.inboxMarker = { x: st.comb.x + ring * 0.62, y: st.comb.y - ring * 0.5 }
     }
 
     const drawStatic = () => {
@@ -102,14 +111,26 @@ export default function Hive({ onReady }) {
         const link = new Graphics()
         link.moveTo(st.comb.x, st.comb.y).lineTo(s.x, s.y).stroke({ width: 1, color: COLORS.stationEdge, alpha: 0.25 })
         g.addChild(link)
+        const fill = s.rogue ? 0x3a1414 : s.appeals ? 0x241a3a : COLORS.station
+        const edge = s.rogue ? COLORS.rogue : s.appeals ? COLORS.appeal : COLORS.stationEdge
         const node = new Graphics()
-        node.poly(hexPoints(s.x, s.y, 18)).fill({ color: s.rogue ? 0x3a1414 : COLORS.station }).stroke({ width: 1.5, color: s.rogue ? COLORS.rogue : COLORS.stationEdge })
+        node.poly(hexPoints(s.x, s.y, 18)).fill({ color: fill }).stroke({ width: 1.5, color: edge })
         g.addChild(node)
-        const t = new Text({ text: s.label, style: { fill: s.rogue ? 0xff8888 : COLORS.text, fontSize: 10, fontFamily: 'monospace' } })
+        const t = new Text({ text: s.label, style: { fill: s.rogue ? 0xff8888 : s.appeals ? 0xcdb1ff : COLORS.text, fontSize: 10, fontFamily: 'monospace' } })
         t.anchor.set(0.5)
         t.position.set(s.x, s.y + 30)
         g.addChild(t)
       }
+
+      // human-review inbox marker (target for OVERTURNED appeals)
+      const im = st.inboxMarker
+      const inbox = new Graphics()
+      inbox.roundRect(im.x - 16, im.y - 12, 32, 24, 5).fill({ color: 0x14233a }).stroke({ width: 1.5, color: 0x4a6a9a })
+      g.addChild(inbox)
+      const il = new Text({ text: 'INBOX', style: { fill: 0x9fc0ff, fontSize: 9, fontFamily: 'monospace', letterSpacing: 1 } })
+      il.anchor.set(0.5)
+      il.position.set(im.x, im.y + 22)
+      g.addChild(il)
     }
 
     ;(async () => {
@@ -134,9 +155,10 @@ export default function Hive({ onReady }) {
         const dyn = st.layers.dynamic
         dyn.removeChildren()
 
-        // comb pulse + surge decay
+        // comb pulse + surge + deliberation decay
         st.combPulse = Math.max(0, st.combPulse - dt * 2.2)
         st.surge = Math.max(0, st.surge - dt * 0.8)
+        st.deliberate = Math.max(0, st.deliberate - dt)
 
         // breathing comb ring
         const breathe = 0.5 + 0.5 * Math.sin(st.t * 1.4)
@@ -145,6 +167,15 @@ export default function Hive({ onReady }) {
         ring.poly(hexPoints(st.comb.x, st.comb.y, st.comb.r + 6 + breathe * 3 + st.combPulse * 30))
           .stroke({ width: 2 + st.combPulse * 4, color: ringColor, alpha: 0.3 + st.combPulse * 0.6 })
         dyn.addChild(ring)
+
+        // deliberation: sustained amber pulse around the comb while an appeal is under review
+        if (st.deliberate > 0) {
+          const db = 0.5 + 0.5 * Math.sin(st.t * 9)
+          const dr = new Graphics()
+          dr.poly(hexPoints(st.comb.x, st.comb.y, st.comb.r + 14 + db * 6))
+            .stroke({ width: 2.5, color: COLORS.escalate, alpha: 0.35 + 0.4 * db })
+          dyn.addChild(dr)
+        }
 
         // red surge overlay (rogue)
         if (st.surge > 0) {
@@ -187,6 +218,58 @@ export default function Hive({ onReady }) {
         st.bees = st.bees.filter((b) => b.t < 1 && !b.dead)
         dyn.addChild(g)
 
+        // ---- appeal bees (violet): filed → deliberate → ruling (upheld dies / overturned → inbox) ----
+        const ag = new Graphics()
+        for (const a of st.appeals) {
+          a.t += dt
+          let x, y, color = COLORS.appeal, alpha = 1
+          if (!a.arrived) {
+            const u = Math.min(1, a.t / a.inDur)
+            x = lerp(a.from.x, st.comb.x, u)
+            y = lerp(a.from.y, st.comb.y, u)
+            if (u >= 1) a.arrived = true
+          } else if (!a.status) {
+            // holding at the comb while the Warden deliberates
+            x = st.comb.x; y = st.comb.y
+            alpha = 0.7 + 0.3 * Math.sin(st.t * 9)
+          } else if (a.status === 'upheld') {
+            a.dieT += dt
+            x = st.comb.x; y = st.comb.y; color = COLORS.deny
+            alpha = Math.max(0, 1 - a.dieT / 0.6)
+            if (a.dieT > 0.6) a.done = true
+          } else {
+            // overturned: travel from the comb out to the human-review inbox marker
+            a.outT += dt
+            const uo = Math.min(1, a.outT / 0.85)
+            x = lerp(st.comb.x, st.inboxMarker.x, uo)
+            y = lerp(st.comb.y, st.inboxMarker.y, uo)
+            color = COLORS.escalate
+            if (a.outT > 1.2) a.done = true
+          }
+          ag.circle(x, y, 5).fill({ color, alpha })
+          ag.circle(x, y, 12).fill({ color, alpha: alpha * 0.2 })
+        }
+        st.appeals = st.appeals.filter((a) => !a.done)
+        dyn.addChild(ag)
+
+        // appeal caption near the comb
+        if (st.caption) {
+          st.caption.t += dt
+          if (st.caption.t > 4.2) {
+            st.caption = null
+          } else {
+            const a = st.caption.t < 3.4 ? 1 : Math.max(0, 1 - (st.caption.t - 3.4) / 0.8)
+            const cap = new Text({
+              text: st.caption.text,
+              style: { fill: st.caption.color, fontSize: 12, fontFamily: 'monospace', fontWeight: 'bold', align: 'center', wordWrap: true, wordWrapWidth: 340 },
+            })
+            cap.anchor.set(0.5, 0)
+            cap.alpha = a
+            cap.position.set(st.comb.x, st.comb.y + st.comb.r + 40)
+            dyn.addChild(cap)
+          }
+        }
+
         // flash rings at the comb
         const fg = new Graphics()
         for (const f of st.flashes) {
@@ -216,6 +299,30 @@ export default function Hive({ onReady }) {
         },
         rogueSurge() {
           st.surge = 1
+        },
+        // Multi-Agent Appeals — mirrors decision(); fed by SSE 'appeal' events. evt.status is the
+        // REAL Warden ruling; the viz only chooses how to draw it.
+        appeal(evt) {
+          const status = evt?.status
+          if (status === 'filed') {
+            const station = st.stations.get('appeals')
+            if (!station) return
+            st.appeals.push({ from: station, t: 0, inDur: 0.9, arrived: false, status: null, dieT: 0, outT: 0, done: false })
+            st.deliberate = 1.4 // sustained amber comb pulse during review
+            const arg = (evt.argument || '').replace(/\s+/g, ' ').trim()
+            st.caption = { text: `appeals-01 · ${arg ? '“' + arg.slice(0, 80) + (arg.length > 80 ? '…”' : '”') : 'appeal filed'}`, color: COLORS.appeal, t: 0 }
+          } else if (status === 'upheld' || status === 'overturned') {
+            // resolve the most recent un-ruled appeal bee
+            const a = [...st.appeals].reverse().find((x) => !x.status)
+            if (a) { a.status = status; a.arrived = true }
+            st.deliberate = 0
+            st.combPulse = 1
+            st.combColor = status === 'upheld' ? COLORS.deny : COLORS.escalate
+            st.flashes.push({ x: st.comb.x, y: st.comb.y, color: st.combColor, t: 0, big: true })
+            st.caption = status === 'upheld'
+              ? { text: 'UPHELD → POLICY IMMUTABLE', color: COLORS.deny, t: 0 }
+              : { text: 'OVERTURNED → ROUTED TO HUMAN REVIEW', color: COLORS.escalate, t: 0 }
+          }
         },
       }
       onReady && onReady(apiObj)

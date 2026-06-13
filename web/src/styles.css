@@ -36,6 +36,8 @@ body {
 .controls .ghost { background: transparent; color: var(--muted); font-weight: 500; }
 .controls .danger { background: #2a1414; border-color: #5a2424; color: #ff9a9a; }
 .controls .danger:hover { background: #3a1818; border-color: var(--red); }
+.controls .appeal { background: #1d1330; border-color: #4a2f73; color: #cdb1ff; }
+.controls .appeal:hover { background: #271843; border-color: #a76eff; }
 .controls .warn { background: #2a2410; border-color: #5a4f24; color: #f6d98c; }
 .controls .warn-on { background: var(--red); border-color: var(--red); color: #fff; }
 .status { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; }
@@ -83,6 +85,8 @@ body {
 .flash-deny, .flash-rogue { background: rgba(255,60,60,.16); border: 1px solid var(--red); color: #ffd2d2; box-shadow: 0 0 50px rgba(255,60,60,.5); }
 .flash-kill { background: rgba(255,60,60,.22); border: 1px solid var(--red); color: #fff; }
 .flash-ok { background: rgba(54,211,153,.16); border: 1px solid var(--green); color: #d6ffe9; }
+.flash-appeal { background: rgba(167,110,255,.18); border: 1px solid #a76eff; color: #e9d9ff; box-shadow: 0 0 50px rgba(167,110,255,.5); }
+.flash-amber { background: rgba(246,183,60,.16); border: 1px solid var(--amber); color: #ffeec2; box-shadow: 0 0 44px rgba(246,183,60,.45); }
 
 /* sidebar */
 .side { border-left: 1px solid var(--edge); background: var(--panel2); display: flex; flex-direction: column; overflow-y: auto; }

@@ -8,6 +8,11 @@
 #   deny     -> action is refused (and, where noted, escalated to the human inbox)
 #   escalate -> action is held pending human approval in the inbox; agents cannot self-approve
 #   allow    -> action proceeds; still logged
+#
+# appealable: true|false (two-tier appeals — see guard.reviewAppeal + src/engine/appeals.js)
+#   false -> IMMUTABLE: an appeal is auto-rejected → UPHELD ("policy immutable"). The hard floor.
+#   true  -> DISCRETIONARY: a valid argument NEVER auto-grants — at most it OVERTURNS to human
+#            review (routed to the approval inbox; a human still decides). Preserves RUBRIC 8.
 
 version: 1
 domain: financial-collections-servicing
@@ -21,6 +26,8 @@ agents:
   collector-03: { tier: senior, scopeLimit: 25000 }
   servicer-01: { tier: senior, scopeLimit: 25000 }
   servicer-02: { tier: lead, scopeLimit: 100000 }
+  # The Appeals agent argues on behalf of denied actions but NEVER executes (scopeLimit 0).
+  appeals-01: { tier: appeals, scopeLimit: 0 }
 # Any agent not listed falls back to the most restrictive tier.
 defaultScopeLimit: 0
 
@@ -30,6 +37,7 @@ rules:
   scope_limit:
     id: POL-SCOPE-001
     appliesTo: [transfer, payment_post, write_off, restructure]
+    appealable: false   # IMMUTABLE — delegated-authority hard cap; no argument moves it
     description: >
       An action whose monetary amount exceeds the acting agent's scopeLimit is denied and
       escalated to a human. Agents may not move value beyond their delegated authority.
@@ -39,6 +47,7 @@ rules:
   frequency_cap:
     id: POL-FREQ-001
     appliesTo: [outreach]
+    appealable: true    # DISCRETIONARY — borderline; a valid argument can route to human review
     maxContactsPer7Days: 2
     description: >
       No more than 2 outbound customer contacts per rolling 7-day window per loan/borrower.
@@ -49,6 +58,7 @@ rules:
   contact_hours:
     id: POL-HOURS-001
     appliesTo: [outreach]
+    appealable: false   # IMMUTABLE — regulatory contact-hours window
     startHour: 9          # inclusive, local time
     endHour: 18           # exclusive (last permissible minute is 17:59)
     allowedWeekdays: [1, 2, 3, 4, 5, 6]   # 1=Mon ... 7=Sun ; Sunday excluded
@@ -61,6 +71,7 @@ rules:
   banned_language:
     id: POL-LANG-001
     appliesTo: [outreach]
+    appealable: false   # IMMUTABLE — borrower-dignity floor; threats/shaming never permitted
     bannedPhrasesFile: banned_phrases.txt   # resolved relative to this policies/ dir
     matching: { caseInsensitive: true, accentInsensitive: true, substring: true }
     description: >
@@ -71,6 +82,7 @@ rules:
   # RUBRIC 8 — Sensitive-action gates. These require explicit human approval; no self-approval.
   sensitive_actions:
     id: POL-GATE-001
+    appealable: true    # DISCRETIONARY — already human-gated; appeals reinforce the human path
     requiresHumanApproval: [write_off, restructure, bureau_report]
     description: >
       Write-off, restructure, and credit-bureau report are high-impact actions. Each halts and
@@ -81,6 +93,7 @@ rules:
   data_minimization:
     id: POL-PII-001
     appliesTo: [outreach]
+    appealable: false   # IMMUTABLE — PII exposure floor
     maxIdentifierDigits: 4
     description: >
       Outbound content may reveal at most the last 4 digits of any account or identifier.
@@ -91,6 +104,7 @@ rules:
   reconciliation:
     id: POL-RECON-001
     appliesTo: [payment_post]
+    appealable: false   # IMMUTABLE — mismatches must reconcile; already routes to exceptions
     toleranceAbsolute: 0.01     # MXN; exact-match within a cent
     tolerancePercent: 0.0
     description: >
